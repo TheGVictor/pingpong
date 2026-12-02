@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   DEFAULT_SETTINGS,
   computeHeadToHead,
-  computePairingsSummary,
   computeStandings,
   validateMatchInput,
 } from '../src/rules.js';
@@ -118,27 +117,6 @@ test('computeStandings awards 3 points per win and applies head-to-head tiebreak
 
   assert.equal(standings[3].name, 'Iuri Hidalgo');
   assert.equal(standings[3].championshipPoints, 0);
-});
-
-test('computePairingsSummary tracks pending round-robin matchups across 7 players', () => {
-  const players = Array.from({ length: 7 }, (_, idx) => ({
-    id: idx + 1,
-    name: `Jogador ${idx + 1}`,
-    color: '#0f4c81',
-    active: true,
-  }));
-
-  const emptySummary = computePairingsSummary(players, []);
-  assert.equal(emptySummary.totalPairs, 21);
-  assert.equal(emptySummary.completedPairs, 0);
-  assert.equal(emptySummary.pending.length, 21);
-
-  const afterMatches = computePairingsSummary(players, [
-    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 3 },
-    { id: 2, player1Id: 2, player2Id: 1, score1: 7, score2: 5 }, // rematch of same pair
-  ]);
-  assert.equal(afterMatches.completedPairs, 1);
-  assert.equal(afterMatches.pending.length, 20);
 });
 
 test('computeHeadToHead aggregates matches in either player order', () => {

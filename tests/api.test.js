@@ -55,7 +55,6 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     );
     assert.equal(initial.body.settings.pointsToWin, 7);
     assert.equal(initial.body.settings.pointsPerWin, 3);
-    assert.equal(initial.body.pairings.totalPairs, 21);
 
     // 2. Player CRUD: create, duplicate check, update, delete
     const createdPlayer = await apiFetch(ctx.baseUrl, '/api/players', {
@@ -122,7 +121,6 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     assert.equal(match1.body.state.standings[0].name, 'Gabriel Sancinetti');
     assert.equal(match1.body.state.standings[0].championshipPoints, 3);
     assert.equal(match1.body.state.standings[0].pointDiff, 3);
-    assert.equal(match1.body.state.pairings.completedPairs, 1);
 
     // Edit match1 so Harlen wins 7x5 instead
     const editedMatch = await apiFetch(ctx.baseUrl, `/api/matches/${match1.body.match.id}`, {

@@ -4,7 +4,6 @@ export {
   INITIAL_PLAYERS,
   buildChampionshipSnapshot,
   computeHeadToHead,
-  computePairingsSummary,
   computeStandings,
   normalizeName,
   toNameKey,

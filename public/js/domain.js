@@ -337,53 +337,6 @@ export function computeHeadToHead(playerAId, playerBId, matches) {
   };
 }
 
-export function computePairingsSummary(players, matches) {
-  const activePlayers = players
-    .filter((p) => p.active)
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
-
-  const pairCounts = new Map();
-  for (const m of matches) {
-    const lo = Math.min(m.player1Id, m.player2Id);
-    const hi = Math.max(m.player1Id, m.player2Id);
-    const key = `${lo}:${hi}`;
-    pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
-  }
-
-  const pending = [];
-  let totalPairs = 0;
-  let completedPairs = 0;
-
-  for (let i = 0; i < activePlayers.length; i += 1) {
-    for (let j = i + 1; j < activePlayers.length; j += 1) {
-      totalPairs += 1;
-      const p1 = activePlayers[i];
-      const p2 = activePlayers[j];
-      const lo = Math.min(p1.id, p2.id);
-      const hi = Math.max(p1.id, p2.id);
-      const count = pairCounts.get(`${lo}:${hi}`) ?? 0;
-      if (count > 0) {
-        completedPairs += 1;
-      } else {
-        pending.push({
-          player1Id: p1.id,
-          player1Name: p1.name,
-          player1Color: p1.color,
-          player2Id: p2.id,
-          player2Name: p2.name,
-          player2Color: p2.color,
-        });
-      }
-    }
-  }
-
-  return {
-    totalPairs,
-    completedPairs,
-    pending,
-  };
-}
-
 /**
  * Assemble complete championship state snapshot from raw settings, players, and matches.
  */
@@ -421,14 +374,11 @@ export function buildChampionshipSnapshot({ settings, players, matches, storageM
     };
   });
 
-  const pairings = computePairingsSummary(players, matches);
-
   return {
     storageMode,
     settings,
     players: enrichedPlayers,
     matches: enrichedMatches,
     standings,
-    pairings,
   };
 }

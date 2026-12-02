@@ -634,7 +634,7 @@ button {
 /* Segmented Sub-tabs */
 .segmented {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   background: #e2e8f0;
   padding: 4px;
   border-radius: 12px;
@@ -805,34 +805,6 @@ button {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-/* Pending Pairings */
-.progress-card {
-  padding: 14px;
-}
-
-.progress-header {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.84rem;
-  font-weight: 700;
-  margin-bottom: 8px;
-}
-
-.progress-track {
-  width: 100%;
-  height: 10px;
-  background: var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--primary) 0%, var(--accent) 100%);
-  border-radius: 999px;
-  transition: width 0.25s ease;
 }
 
 .pending-item {
@@ -1530,40 +1502,6 @@ button {
   font-size: 0.7rem;
   color: #fdba74;
   font-weight: 700;
-}
-
-/* Quick Pairs Strip on Standings */
-.quick-pairs-strip {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 14px 14px;
-  -webkit-overflow-scrolling: touch;
-}
-
-.quick-pair-pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 6px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-muted);
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.quick-pair-pill:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.quick-pair-cta {
-  color: var(--accent-hover);
-  font-weight: 800;
 }
 
 /* Quick Add Player Bar */

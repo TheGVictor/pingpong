@@ -116,64 +116,6 @@ function renderHistorySubtab({ state, uiState, playersById }) {
   `;
 }
 
-function renderPendingSubtab({ state }) {
-  const { pairings } = state;
-  const pct =
-    pairings.totalPairs > 0
-      ? Math.round((pairings.completedPairs / pairings.totalPairs) * 100)
-      : 0;
-
-  return `
-    <div class="card progress-card">
-      <div class="progress-header">
-        <span>Progresso Todos contra Todos</span>
-        <span class="tabular">${pairings.completedPairs} / ${pairings.totalPairs} (${pct}%)</span>
-      </div>
-      <div class="progress-track">
-        <div class="progress-fill" style="width: ${pct}%"></div>
-      </div>
-    </div>
-
-    ${
-      pairings.pending.length === 0
-        ? `
-          <div class="card">
-            <div class="empty-state">
-              <strong>Todos os confrontos já aconteceram!</strong>
-              Todos os jogadores ativos já se enfrentaram pelo menos uma vez. Você pode continuar registrando revanches livremente.
-            </div>
-          </div>
-        `
-        : `
-          <div class="match-list">
-            ${pairings.pending
-              .map(
-                (pair) => `
-                  <div class="pending-item">
-                    <div class="pending-names">
-                      ${renderAvatar({ name: pair.player1Name, color: pair.player1Color }, 'avatar-sm')}
-                      <span>${escapeHtml(getShortName(pair.player1Name))}</span>
-                      <span class="vs-chip">vs</span>
-                      ${renderAvatar({ name: pair.player2Name, color: pair.player2Color }, 'avatar-sm')}
-                      <span>${escapeHtml(getShortName(pair.player2Name))}</span>
-                    </div>
-                    <button
-                      type="button"
-                      class="btn btn-sm btn-accent"
-                      data-play-pair="${pair.player1Id}:${pair.player2Id}"
-                    >
-                      Jogar
-                    </button>
-                  </div>
-                `,
-              )
-              .join('')}
-          </div>
-        `
-    }
-  `;
-}
-
 function renderH2HSubtab({ state, uiState, playersById }) {
   const { players, matches, settings } = state;
   if (players.length < 2) {
@@ -329,25 +271,18 @@ export function renderMatchesView({
   onOpenDeleteMatch,
 }) {
   const playersById = new Map(state.players.map((p) => [p.id, p]));
-  const subtab = uiState.matchesSubtab || 'history';
+  const subtab = uiState.matchesSubtab === 'h2h' ? 'h2h' : 'history';
 
-  let bodyHtml = '';
-  if (subtab === 'history') {
-    bodyHtml = renderHistorySubtab({ state, uiState, playersById });
-  } else if (subtab === 'pending') {
-    bodyHtml = renderPendingSubtab({ state });
-  } else {
-    bodyHtml = renderH2HSubtab({ state, uiState, playersById });
-  }
+  const bodyHtml =
+    subtab === 'h2h'
+      ? renderH2HSubtab({ state, uiState, playersById })
+      : renderHistorySubtab({ state, uiState, playersById });
 
   container.innerHTML = `
     <div class="section-toolbar">
       <div class="segmented" style="flex:1;" role="tablist">
         <button type="button" class="segmented-btn ${subtab === 'history' ? 'is-active' : ''}" data-subtab="history">
           Histórico (${state.matches.length})
-        </button>
-        <button type="button" class="segmented-btn ${subtab === 'pending' ? 'is-active' : ''}" data-subtab="pending">
-          Faltam (${state.pairings.pending.length})
         </button>
         <button type="button" class="segmented-btn ${subtab === 'h2h' ? 'is-active' : ''}" data-subtab="h2h">
           Confrontos

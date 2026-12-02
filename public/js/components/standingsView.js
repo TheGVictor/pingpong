@@ -28,7 +28,7 @@ function renderRecentForm(recentForm) {
 }
 
 export function renderStandingsView({ container, state, onOpenPlayerDetail, onOpenMatchModal }) {
-  const { standings, matches, players, pairings, settings } = state;
+  const { standings, matches, players, settings } = state;
   const activeCount = players.filter((p) => p.active).length;
 
   const hasMatches = matches.length > 0;
@@ -101,37 +101,6 @@ export function renderStandingsView({ container, state, onOpenPlayerDetail, onOp
           })
           .join('');
 
-  const quickPairs = pairings.pending.slice(0, 6);
-  const quickPairsHtml =
-    quickPairs.length > 0
-      ? `
-        <section class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Lançar Confronto Rápido</h2>
-              <p class="card-subtitle">Toque em um duelo pendente para registrar o placar em 2 toques</p>
-            </div>
-          </div>
-          <div class="quick-pairs-strip">
-            ${quickPairs
-              .map(
-                (pair) => `
-                  <button
-                    type="button"
-                    class="quick-pair-pill"
-                    data-quick-pair="${pair.player1Id}:${pair.player2Id}"
-                  >
-                    <span>${escapeHtml(getShortName(pair.player1Name))} × ${escapeHtml(getShortName(pair.player2Name))}</span>
-                    <span class="quick-pair-cta">+</span>
-                  </button>
-                `,
-              )
-              .join('')}
-          </div>
-        </section>
-      `
-      : '';
-
   container.innerHTML = `
     <section class="kpi-strip" aria-label="Resumo do campeonato">
       <div class="kpi-box">
@@ -143,14 +112,12 @@ export function renderStandingsView({ container, state, onOpenPlayerDetail, onOp
         <span class="kpi-label">Partidas</span>
       </div>
       <div class="kpi-box">
-        <span class="kpi-value tabular">${pairings.completedPairs}/${pairings.totalPairs}</span>
-        <span class="kpi-label">Pares Jogados</span>
+        <span class="kpi-value">${hasMatches && top1 ? escapeHtml(getShortName(top1.name)) : '—'}</span>
+        <span class="kpi-label">${hasMatches && top1 ? `Líder (${top1.championshipPoints} pts)` : 'Líder'}</span>
       </div>
     </section>
 
     ${podiumHtml}
-
-    ${quickPairsHtml}
 
     <section class="card">
       <div class="card-header">
@@ -209,11 +176,4 @@ export function renderStandingsView({ container, state, onOpenPlayerDetail, onOp
   if (quickBtn) {
     quickBtn.addEventListener('click', () => onOpenMatchModal());
   }
-
-  container.querySelectorAll('[data-quick-pair]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [p1, p2] = btn.dataset.quickPair.split(':').map(Number);
-      onOpenMatchModal({ player1Id: p1, player2Id: p2 });
-    });
-  });
 }
