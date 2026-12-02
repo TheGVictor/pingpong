@@ -16,10 +16,38 @@ function resolveRequestUrl(req) {
   return rawUrl;
 }
 
+function getSafeEnvDiagnostics(env = process.env) {
+  return {
+    hasSupabaseUrl: Boolean(
+      String(env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim(),
+    ),
+    hasSupabaseSecretKey: Boolean(
+      String(
+        env.SUPABASE_SECRET_KEY ||
+          env.SUPABASE_SERVICE_ROLE_KEY ||
+          env.SUPABASE_SERVICE_KEY ||
+          '',
+      ).trim(),
+    ),
+    hasAnonOrPublishableKey: Boolean(
+      String(
+        env.SUPABASE_PUBLISHABLE_KEY ||
+          env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+          env.SUPABASE_ANON_KEY ||
+          env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+          '',
+      ).trim(),
+    ),
+    hasPostgresUrl: Boolean(String(env.POSTGRES_URL || env.DATABASE_URL || '').trim()),
+    hasUpstash: Boolean(getUpstashConfig(env)),
+  };
+}
+
 export default async function handler(req, res) {
   const url = resolveRequestUrl(req);
   const supabaseConfig = getSupabaseConfig();
   const upstashConfig = getUpstashConfig();
+  const diagnostics = getSafeEnvDiagnostics();
 
   let store = null;
   if (supabaseConfig) {
@@ -31,7 +59,7 @@ export default async function handler(req, res) {
   if (!store) {
     if (url.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, storageMode: 'browser-fallback' }));
+      res.end(JSON.stringify({ ok: true, storageMode: 'browser-fallback', diagnostics }));
       return;
     }
 
@@ -43,6 +71,7 @@ export default async function handler(req, res) {
       JSON.stringify({
         storageMode: 'browser-fallback',
         unconfigured: true,
+        diagnostics,
         message: 'Banco em nuvem não configurado; usando armazenamento local do navegador.',
       }),
     );

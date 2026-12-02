@@ -146,15 +146,28 @@ async function bootstrap() {
   try {
     appState = await api.getState();
     renderApp();
+    if (
+      appState.storageMode === 'browser' &&
+      appState.serverDiagnostics &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      showToast('Variáveis do banco não detectadas na Vercel — veja ⚙ Configurações.', true);
+    }
   } catch (error) {
     mainContent.innerHTML = `
       <div class="card">
         <div class="empty-state">
-          <strong>Não foi possível carregar o campeonato</strong>
-          ${escapeHtml(error.message)}
+          <strong>Erro ao conectar ao banco de dados</strong>
+          <p style="margin:6px 0 14px;">${escapeHtml(error.message)}</p>
+          <button type="button" id="retry-bootstrap-btn" class="btn btn-primary">Tentar novamente</button>
         </div>
       </div>
     `;
+    const retryBtn = document.getElementById('retry-bootstrap-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', bootstrap);
+    }
   }
 }
 

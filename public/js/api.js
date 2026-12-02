@@ -1,6 +1,7 @@
 import { createBrowserStore } from './browserRepo.js';
 
 let useBrowserFallback = false;
+let serverDiagnostics = null;
 const browserStore = createBrowserStore();
 
 async function requestJson(url, options = {}) {
@@ -9,9 +10,22 @@ async function requestJson(url, options = {}) {
     ...options,
   });
 
-  const data = await response.json().catch(() => ({}));
+  const text = await response.text();
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      const parseErr = new Error(
+        `Resposta inesperada da API (${response.status}). Verifique o deploy da rota ${url}.`,
+      );
+      parseErr.status = response.status;
+      throw parseErr;
+    }
+  }
+
   if (!response.ok) {
-    const error = new Error(data.error || 'Erro ao comunicar com o servidor.');
+    const error = new Error(data.error || `Erro ao comunicar com o servidor (${response.status}).`);
     error.status = response.status;
     error.code = data.code;
     throw error;
@@ -21,18 +35,22 @@ async function requestJson(url, options = {}) {
 
 export const api = {
   async getState() {
-    try {
-      const data = await requestJson('/api/state');
-      if (data && data.unconfigured && data.storageMode === 'browser-fallback') {
-        useBrowserFallback = true;
-        return browserStore.getState();
-      }
-      useBrowserFallback = false;
-      return data;
-    } catch {
+    if (window.location.protocol === 'file:') {
       useBrowserFallback = true;
       return browserStore.getState();
     }
+
+    const data = await requestJson('/api/state');
+    if (data && data.unconfigured && data.storageMode === 'browser-fallback') {
+      useBrowserFallback = true;
+      serverDiagnostics = data.diagnostics || null;
+      const localState = await browserStore.getState();
+      return { ...localState, serverDiagnostics };
+    }
+
+    useBrowserFallback = false;
+    serverDiagnostics = null;
+    return data;
   },
 
   createPlayer: (payload) =>

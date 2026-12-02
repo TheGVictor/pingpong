@@ -1004,7 +1004,7 @@ export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory }) {
   });
 }
 
-function getStorageModeCopy(mode) {
+function getStorageModeCopy(mode, diagnostics = null) {
   if (mode === 'supabase') {
     return {
       label: 'Nuvem Sincronizada (Supabase Postgres)',
@@ -1023,6 +1023,18 @@ function getStorageModeCopy(mode) {
       desc: 'Dados salvos em data/pingpong.db e compartilhados na sua rede local.',
     };
   }
+  if (diagnostics) {
+    const missing = [];
+    if (!diagnostics.hasSupabaseUrl) missing.push('SUPABASE_URL');
+    if (!diagnostics.hasSupabaseSecretKey) missing.push('SUPABASE_SECRET_KEY');
+    return {
+      label: 'Salvo neste navegador (LocalStorage)',
+      desc:
+        missing.length > 0
+          ? `Variável(is) não detectada(s) na Vercel: ${missing.join(', ')}. Adicione em Settings → Environment Variables e faça Redeploy.`
+          : 'Configure SUPABASE_URL e SUPABASE_SECRET_KEY na Vercel e faça Redeploy.',
+    };
+  }
   return {
     label: 'Salvo neste navegador (LocalStorage)',
     desc: 'Para sincronizar entre vários celulares na Vercel, configure SUPABASE_URL e SUPABASE_SECRET_KEY nas variáveis de ambiente da Vercel e faça redeploy.',
@@ -1031,7 +1043,7 @@ function getStorageModeCopy(mode) {
 
 export function openSettingsModal({ modalRoot, state, onSuccess, onToast }) {
   const { settings } = state;
-  const storageInfo = getStorageModeCopy(state.storageMode);
+  const storageInfo = getStorageModeCopy(state.storageMode, state.serverDiagnostics);
 
   const { close } = createModalHost(
     modalRoot,

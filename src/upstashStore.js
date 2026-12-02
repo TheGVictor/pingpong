@@ -1,4 +1,4 @@
-import { createJsonStateStore } from '../public/js/jsonStore.js';
+import { createJsonStateStore } from './jsonStore.js';
 
 const STATE_KEY = 'pingpong:championship:v1';
 

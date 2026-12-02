@@ -62,7 +62,7 @@ function withoutCloudEnv(fn) {
 
 test('Vercel handler signals browser-fallback cleanly when cloud env vars are absent', async () => {
   await withoutCloudEnv(async () => {
-    const req = createMockRequest({ url: '/api/index.js?__route=state' });
+    const req = createMockRequest({ url: '/api?__route=state' });
     const res = createMockResponse();
     await vercelHandler(req, res);
 
@@ -70,6 +70,8 @@ test('Vercel handler signals browser-fallback cleanly when cloud env vars are ab
     const data = res.json();
     assert.equal(data.storageMode, 'browser-fallback');
     assert.equal(data.unconfigured, true);
+    assert.equal(data.diagnostics.hasSupabaseUrl, false);
+    assert.equal(data.diagnostics.hasSupabaseSecretKey, false);
   });
 });
 

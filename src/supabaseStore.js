@@ -46,10 +46,19 @@ function normalizePlayedAt(value) {
  * Resolve Supabase REST credentials from server-side environment variables.
  */
 export function getSupabaseConfig(env = process.env) {
-  const url = env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || '';
-  const key = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const url = String(
+    env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.VITE_SUPABASE_URL || '',
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const key = String(
+    env.SUPABASE_SECRET_KEY ||
+      env.SUPABASE_SERVICE_ROLE_KEY ||
+      env.SUPABASE_SERVICE_KEY ||
+      '',
+  ).trim();
   if (!url || !key) return null;
-  return { url: url.replace(/\/+$/, ''), key };
+  return { url, key };
 }
 
 /**
