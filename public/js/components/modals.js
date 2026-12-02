@@ -75,12 +75,8 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       : presetP2 || selectablePlayers.find((p) => p.id !== player1Id)?.id || selectablePlayers[1].id;
 
   let activeSlot = 1;
-  let entryMode = 'quick'; // 'quick' | 'live'
-  let score1 = match ? match.score1 : 0;
-  let score2 = match ? match.score2 : 0;
-  let winnerSide = match ? (match.score1 > match.score2 ? 1 : 2) : null;
-  let quickWinScore = match ? Math.max(match.score1, match.score2) : null;
-  let quickLoseScore = match ? Math.min(match.score1, match.score2) : null;
+  let score1Raw = match ? String(match.score1) : '';
+  let score2Raw = match ? String(match.score2) : '';
   let currentSettings = { ...state.settings };
   const useChipsPicker = selectablePlayers.length <= 14;
 
@@ -88,74 +84,105 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     modalRoot,
     match ? 'Editar Partida' : 'Registrar Partida',
     `
-      <div class="duel-slots">
-        <button type="button" id="slot-btn-1" class="duel-slot is-picking">
-          <span id="slot-avatar-1"></span>
-          <span class="duel-slot-meta">
-            <span class="duel-slot-label">Jogador 1</span>
-            <span class="duel-slot-name" id="slot-name-1"></span>
-          </span>
-        </button>
+      <form id="match-entry-form" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="duel-slots">
+          <button type="button" id="slot-btn-1" class="duel-slot is-picking">
+            <span id="slot-avatar-1"></span>
+            <span class="duel-slot-meta">
+              <span class="duel-slot-label">Jogador 1</span>
+              <span class="duel-slot-name" id="slot-name-1"></span>
+            </span>
+          </button>
 
-        <button type="button" id="swap-players-btn" class="swap-btn" aria-label="Inverter jogadores" title="Inverter lados">⇄</button>
+          <button type="button" id="swap-players-btn" class="swap-btn" aria-label="Inverter jogadores" title="Inverter lados">⇄</button>
 
-        <button type="button" id="slot-btn-2" class="duel-slot">
-          <span id="slot-avatar-2"></span>
-          <span class="duel-slot-meta">
-            <span class="duel-slot-label">Jogador 2</span>
-            <span class="duel-slot-name" id="slot-name-2"></span>
-          </span>
-        </button>
-      </div>
-
-      <div id="player-picker-area"></div>
-
-      <div class="mode-switch" role="tablist">
-        <button type="button" class="mode-switch-btn is-active" data-mode="quick">Placar Rápido</button>
-        <button type="button" class="mode-switch-btn" data-mode="live">Ao Vivo (+1)</button>
-      </div>
-
-      <div id="scoreboard-region"></div>
-
-      <div id="match-status-banner" class="rule-status-banner is-warn"></div>
-
-      <details ${match?.notes ? 'open' : ''}>
-        <summary style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);cursor:pointer;">
-          + Detalhes opcionais (rodada, observação, data)
-        </summary>
-        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
-          <div class="field-group">
-            <label class="field-label" for="match-notes">Observação / Rodada</label>
-            <input
-              type="text"
-              id="match-notes"
-              class="input"
-              maxlength="120"
-              placeholder="Ex.: 1º Turno, Revanche, Final..."
-              value="${escapeHtml(match?.notes || '')}"
-            />
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="match-played-at">Data e hora</label>
-            <input
-              type="datetime-local"
-              id="match-played-at"
-              class="input"
-              value="${toLocalDateTimeValue(match?.playedAt)}"
-            />
-          </div>
+          <button type="button" id="slot-btn-2" class="duel-slot">
+            <span id="slot-avatar-2"></span>
+            <span class="duel-slot-meta">
+              <span class="duel-slot-label">Jogador 2</span>
+              <span class="duel-slot-name" id="slot-name-2"></span>
+            </span>
+          </button>
         </div>
-      </details>
 
-      <div class="modal-actions">
-        <button type="button" id="cancel-match-btn" class="btn btn-secondary">Cancelar</button>
-        <button type="button" id="save-match-btn" class="btn btn-accent" disabled>
-          ${match ? 'Salvar Alterações' : 'Salvar Placar'}
-        </button>
-      </div>
+        <div id="player-picker-area"></div>
+
+        <div class="simple-score-board">
+          <div class="simple-score-grid">
+            <div class="simple-score-col">
+              <label class="simple-score-name" for="score-input-1" id="score-label-1"></label>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="99"
+                id="score-input-1"
+                class="simple-score-input tabular"
+                placeholder="0"
+                value="${escapeHtml(score1Raw)}"
+              />
+            </div>
+
+            <span class="simple-score-x" aria-hidden="true">×</span>
+
+            <div class="simple-score-col">
+              <label class="simple-score-name" for="score-input-2" id="score-label-2"></label>
+              <input
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="99"
+                id="score-input-2"
+                class="simple-score-input tabular"
+                placeholder="0"
+                value="${escapeHtml(score2Raw)}"
+              />
+            </div>
+          </div>
+          <div class="simple-score-hint" id="simple-rule-hint"></div>
+        </div>
+
+        <div id="match-status-banner" class="rule-status-banner is-warn"></div>
+
+        <details ${match?.notes ? 'open' : ''}>
+          <summary style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);cursor:pointer;">
+            + Detalhes opcionais (rodada, observação, data)
+          </summary>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+            <div class="field-group">
+              <label class="field-label" for="match-notes">Observação / Rodada</label>
+              <input
+                type="text"
+                id="match-notes"
+                class="input"
+                maxlength="120"
+                placeholder="Ex.: 1º Turno, Revanche, Final..."
+                value="${escapeHtml(match?.notes || '')}"
+              />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="match-played-at">Data e hora</label>
+              <input
+                type="datetime-local"
+                id="match-played-at"
+                class="input"
+                value="${toLocalDateTimeValue(match?.playedAt)}"
+              />
+            </div>
+          </div>
+        </details>
+
+        <div class="modal-actions">
+          <button type="button" id="cancel-match-btn" class="btn btn-secondary">Cancelar</button>
+          <button type="submit" id="save-match-btn" class="btn btn-accent" disabled>
+            ${match ? 'Salvar Alterações' : 'Salvar Placar'}
+          </button>
+        </div>
+      </form>
     `,
   );
 
+  const formEl = modalRoot.querySelector('#match-entry-form');
   const slotBtn1 = modalRoot.querySelector('#slot-btn-1');
   const slotBtn2 = modalRoot.querySelector('#slot-btn-2');
   const slotAvatar1 = modalRoot.querySelector('#slot-avatar-1');
@@ -163,22 +190,21 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   const slotName1 = modalRoot.querySelector('#slot-name-1');
   const slotName2 = modalRoot.querySelector('#slot-name-2');
   const pickerArea = modalRoot.querySelector('#player-picker-area');
-  const scoreboardRegion = modalRoot.querySelector('#scoreboard-region');
+  const scoreLabel1 = modalRoot.querySelector('#score-label-1');
+  const scoreLabel2 = modalRoot.querySelector('#score-label-2');
+  const scoreInput1 = modalRoot.querySelector('#score-input-1');
+  const scoreInput2 = modalRoot.querySelector('#score-input-2');
+  const ruleHint = modalRoot.querySelector('#simple-rule-hint');
   const statusBanner = modalRoot.querySelector('#match-status-banner');
   const saveBtn = modalRoot.querySelector('#save-match-btn');
 
   const getPlayer = (id) => selectablePlayers.find((p) => p.id === Number(id)) || selectablePlayers[0];
 
-  const syncScoresFromQuick = () => {
-    if (winnerSide !== null && quickWinScore !== null && quickLoseScore !== null) {
-      if (winnerSide === 1) {
-        score1 = quickWinScore;
-        score2 = quickLoseScore;
-      } else {
-        score1 = quickLoseScore;
-        score2 = quickWinScore;
-      }
-    }
+  const parseScore = (raw) => {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isInteger(num) && num >= 0 ? num : Number.NaN;
   };
 
   const renderPlayerPicker = () => {
@@ -240,192 +266,15 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     }
   };
 
-  const renderScoreboard = () => {
-    const p1 = getPlayer(player1Id);
-    const p2 = getPlayer(player2Id);
-    const target = Number(currentSettings.pointsToWin || 7);
-
-    if (entryMode === 'quick') {
-      const directButtonsCount = currentSettings.winByTwo ? target - 1 : target;
-      const regularLoserScores = Array.from({ length: directButtonsCount }, (_, idx) => idx);
-      const deucePairs = [
-        [target + 1, target - 1],
-        [target + 2, target],
-        [target + 3, target + 1],
-      ];
-
-      const p1Display = winnerSide === 1 ? (quickWinScore ?? target) : winnerSide === 2 ? (quickLoseScore ?? '?') : '?';
-      const p2Display = winnerSide === 2 ? (quickWinScore ?? target) : winnerSide === 1 ? (quickLoseScore ?? '?') : '?';
-
-      scoreboardRegion.innerHTML = `
-        <div class="quick-board">
-          <div class="loser-score-title">1. Toque em quem venceu a partida</div>
-          <div class="quick-winner-grid">
-            <button type="button" class="winner-pick-card ${winnerSide === 1 ? 'is-winner' : ''}" data-pick-winner="1">
-              <span class="winner-pick-name">${escapeHtml(getShortName(p1.name))}</span>
-              <span class="winner-pick-score tabular">${p1Display}</span>
-              <span class="winner-pick-badge">${winnerSide === 1 ? 'Venceu ✓' : 'Marcar vitória'}</span>
-            </button>
-
-            <button type="button" class="winner-pick-card ${winnerSide === 2 ? 'is-winner' : ''}" data-pick-winner="2">
-              <span class="winner-pick-name">${escapeHtml(getShortName(p2.name))}</span>
-              <span class="winner-pick-score tabular">${p2Display}</span>
-              <span class="winner-pick-badge">${winnerSide === 2 ? 'Venceu ✓' : 'Marcar vitória'}</span>
-            </button>
-          </div>
-
-          <div class="loser-score-title">
-            2. ${
-              winnerSide === 1
-                ? `Quantos pontos ${escapeHtml(getShortName(p2.name))} fez?`
-                : winnerSide === 2
-                  ? `Quantos pontos ${escapeHtml(getShortName(p1.name))} fez?`
-                  : 'Quantos pontos o perdedor fez?'
-            }
-          </div>
-
-          <div class="loser-score-grid" style="grid-template-columns:repeat(${Math.min(7, regularLoserScores.length)}, 1fr)">
-            ${regularLoserScores
-              .map((pts) => {
-                const isActive =
-                  quickWinScore === target && quickLoseScore === pts;
-                return `
-                  <button type="button" class="score-pill-btn tabular ${isActive ? 'is-active' : ''}" data-quick-regular="${pts}">
-                    ${pts}
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
-
-          <div class="deuce-row">
-            <span style="font-size:0.72rem;color:#cbd5e1;">Vai a 2:</span>
-            ${deucePairs
-              .map(([w, l]) => {
-                const isActive = quickWinScore === w && quickLoseScore === l;
-                return `
-                  <button
-                    type="button"
-                    class="deuce-btn tabular ${isActive ? 'is-active' : ''}"
-                    data-quick-deuce="${w}:${l}"
-                  >
-                    ${w}×${l}
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
-        </div>
-      `;
-
-      scoreboardRegion.querySelectorAll('[data-pick-winner]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          winnerSide = Number(btn.dataset.pickWinner);
-          if (quickWinScore === null) quickWinScore = target;
-          syncScoresFromQuick();
-          syncAll();
-        });
-      });
-
-      scoreboardRegion.querySelectorAll('[data-quick-regular]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          quickWinScore = target;
-          quickLoseScore = Number(btn.dataset.quickRegular);
-          syncScoresFromQuick();
-          syncAll();
-        });
-      });
-
-      scoreboardRegion.querySelectorAll('[data-quick-deuce]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const [w, l] = btn.dataset.quickDeuce.split(':').map(Number);
-          quickWinScore = w;
-          quickLoseScore = l;
-          syncScoresFromQuick();
-          syncAll();
-        });
-      });
-    } else {
-      scoreboardRegion.innerHTML = `
-        <div class="live-board">
-          <div class="live-board-grid">
-            <div class="live-player-col ${score1 > score2 ? 'is-leading' : ''}">
-              <span class="live-player-label">${escapeHtml(getShortName(p1.name))}</span>
-              <button type="button" class="live-tap-zone" id="live-tap-1">
-                <span class="live-tap-score tabular">${score1}</span>
-                <span class="live-tap-hint">Toque para +1</span>
-              </button>
-              <button type="button" class="score-btn-minus" id="live-minus-1" style="width:100%;">-1 ponto</button>
-            </div>
-
-            <div class="live-player-col ${score2 > score1 ? 'is-leading' : ''}">
-              <span class="live-player-label">${escapeHtml(getShortName(p2.name))}</span>
-              <button type="button" class="live-tap-zone" id="live-tap-2">
-                <span class="live-tap-score tabular">${score2}</span>
-                <span class="live-tap-hint">Toque para +1</span>
-              </button>
-              <button type="button" class="score-btn-minus" id="live-minus-2" style="width:100%;">-1 ponto</button>
-            </div>
-          </div>
-
-          <div class="live-board-footer">
-            <span>Meta: ${target} pts • ${currentSettings.winByTwo ? 'Vai a 2' : 'Direto'}</span>
-            <button type="button" id="reset-score-btn" class="btn btn-sm btn-secondary" style="min-height:30px;padding:0 10px;">
-              Zerar 0×0
-            </button>
-          </div>
-        </div>
-      `;
-
-      scoreboardRegion.querySelector('#live-tap-1').addEventListener('click', () => {
-        score1 += 1;
-        winnerSide = score1 > score2 ? 1 : score2 > score1 ? 2 : null;
-        quickWinScore = Math.max(score1, score2);
-        quickLoseScore = Math.min(score1, score2);
-        syncAll();
-      });
-      scoreboardRegion.querySelector('#live-minus-1').addEventListener('click', () => {
-        score1 = Math.max(0, score1 - 1);
-        winnerSide = score1 > score2 ? 1 : score2 > score1 ? 2 : null;
-        quickWinScore = Math.max(score1, score2);
-        quickLoseScore = Math.min(score1, score2);
-        syncAll();
-      });
-      scoreboardRegion.querySelector('#live-tap-2').addEventListener('click', () => {
-        score2 += 1;
-        winnerSide = score1 > score2 ? 1 : score2 > score1 ? 2 : null;
-        quickWinScore = Math.max(score1, score2);
-        quickLoseScore = Math.min(score1, score2);
-        syncAll();
-      });
-      scoreboardRegion.querySelector('#live-minus-2').addEventListener('click', () => {
-        score2 = Math.max(0, score2 - 1);
-        winnerSide = score1 > score2 ? 1 : score2 > score1 ? 2 : null;
-        quickWinScore = Math.max(score1, score2);
-        quickLoseScore = Math.min(score1, score2);
-        syncAll();
-      });
-      scoreboardRegion.querySelector('#reset-score-btn').addEventListener('click', () => {
-        score1 = 0;
-        score2 = 0;
-        winnerSide = null;
-        quickWinScore = null;
-        quickLoseScore = null;
-        syncAll();
-      });
-    }
-  };
-
   const syncStatusBanner = () => {
     const p1 = getPlayer(player1Id);
     const p2 = getPlayer(player2Id);
+    const s1 = parseScore(score1Raw);
+    const s2 = parseScore(score2Raw);
 
-    if (entryMode === 'quick' && (winnerSide === null || quickLoseScore === null)) {
+    if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
-      statusBanner.textContent =
-        winnerSide === null
-          ? 'Escolha quem venceu e quantos pontos o perdedor fez.'
-          : 'Agora toque nos pontos do perdedor para finalizar.';
+      statusBanner.textContent = `Digite os pontos de cada jogador (partida até ${currentSettings.pointsToWin} pontos).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -434,26 +283,24 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     const check = evaluateMatchPreview({
       player1Id,
       player2Id,
-      score1,
-      score2,
+      score1: s1,
+      score2: s2,
       settings: currentSettings,
     });
 
     if (check.valid) {
       const winner = check.winnerId === p1.id ? p1 : p2;
       statusBanner.className = 'rule-status-banner is-ok';
-      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${score1} × ${score2}</strong> (+${currentSettings.pointsPerWin} pts na tabela)</span>`;
+      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${currentSettings.pointsPerWin} pts na tabela)</span>`;
       saveBtn.disabled = false;
-      saveBtn.textContent = match
-        ? `Salvar (${score1} × ${score2})`
-        : `Salvar Placar • ${score1} × ${score2}`;
+      saveBtn.textContent = match ? `Salvar (${s1} × ${s2})` : `Salvar Placar • ${s1} × ${s2}`;
     } else if (
       check.code === 'RULE_MISMATCH_WIN_BY_TWO' ||
       check.code === 'RULE_MISMATCH_DIRECT_SEVEN'
     ) {
       const nextWinByTwo = check.code === 'RULE_MISMATCH_WIN_BY_TWO';
       const btnText = nextWinByTwo
-        ? `Ativar "Vai a 2" e salvar ${score1} × ${score2}`
+        ? `Ativar "Vai a 2" e liberar ${s1} × ${s2}`
         : `Permitir ${currentSettings.pointsToWin} × ${currentSettings.pointsToWin - 1}`;
       statusBanner.className = 'rule-status-banner is-warn';
       statusBanner.innerHTML = `
@@ -468,7 +315,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
           onToast(
             nextWinByTwo ? 'Regra alterada para Vai a 2.' : 'Regra alterada para placar direto.',
           );
-          syncAll();
+          syncLabelsAndStatus();
         } catch (err) {
           onToast(err.message, true);
         }
@@ -479,7 +326,9 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       const isError =
         check.code === 'SAME_PLAYER' ||
         check.code === 'INVALID_TARGET_SCORE' ||
-        check.code === 'WIN_BY_TWO_REQUIRED';
+        check.code === 'WIN_BY_TWO_REQUIRED' ||
+        check.code === 'TIE_NOT_ALLOWED' ||
+        check.code === 'INVALID_SCORE';
       statusBanner.className = `rule-status-banner ${isError ? 'is-error' : 'is-warn'}`;
       statusBanner.textContent = check.message;
       saveBtn.disabled = true;
@@ -487,7 +336,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     }
   };
 
-  const syncAll = () => {
+  const syncLabelsAndStatus = () => {
     const p1 = getPlayer(player1Id);
     const p2 = getPlayer(player2Id);
 
@@ -497,14 +346,18 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     slotAvatar2.innerHTML = renderAvatar(p2, 'avatar-sm');
     slotName1.textContent = getShortName(p1.name);
     slotName2.textContent = getShortName(p2.name);
+    scoreLabel1.textContent = getShortName(p1.name);
+    scoreLabel2.textContent = getShortName(p2.name);
+    ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
+      currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
+    } • Vitória = ${currentSettings.pointsPerWin} pts`;
 
-    modalRoot.querySelectorAll('[data-mode]').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.mode === entryMode);
-    });
-
-    renderPlayerPicker();
-    renderScoreboard();
     syncStatusBanner();
+  };
+
+  const syncAll = () => {
+    renderPlayerPicker();
+    syncLabelsAndStatus();
   };
 
   slotBtn1.addEventListener('click', () => {
@@ -520,29 +373,37 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     const tmpP = player1Id;
     player1Id = player2Id;
     player2Id = tmpP;
-    const tmpS = score1;
-    score1 = score2;
-    score2 = tmpS;
-    if (winnerSide !== null) winnerSide = winnerSide === 1 ? 2 : 1;
+    const tmpS = score1Raw;
+    score1Raw = score2Raw;
+    score2Raw = tmpS;
+    scoreInput1.value = score1Raw;
+    scoreInput2.value = score2Raw;
     syncAll();
   });
 
-  modalRoot.querySelectorAll('[data-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      entryMode = btn.dataset.mode;
-      syncAll();
-    });
+  scoreInput1.addEventListener('input', () => {
+    score1Raw = scoreInput1.value;
+    syncStatusBanner();
+  });
+  scoreInput2.addEventListener('input', () => {
+    score2Raw = scoreInput2.value;
+    syncStatusBanner();
   });
 
   modalRoot.querySelector('#cancel-match-btn').addEventListener('click', close);
 
-  saveBtn.addEventListener('click', async () => {
+  formEl.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const s1 = parseScore(score1Raw);
+    const s2 = parseScore(score2Raw);
+    if (s1 === null || s2 === null) return;
+
     const playedAtInput = modalRoot.querySelector('#match-played-at').value;
     const payload = {
       player1Id,
       player2Id,
-      score1,
-      score2,
+      score1: s1,
+      score2: s2,
       notes: modalRoot.querySelector('#match-notes').value.trim(),
       playedAt: playedAtInput ? new Date(playedAtInput).toISOString() : undefined,
     };
@@ -557,7 +418,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       close();
     } catch (error) {
       onToast(error.message, true);
-      syncAll();
+      syncStatusBanner();
     }
   });
 
