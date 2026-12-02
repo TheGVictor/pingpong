@@ -63,7 +63,7 @@ function createMockPostgrestServer() {
 
   const server = http.createServer(async (req, res) => {
     assert.equal(req.headers.apikey, 'sb_secret_test_key');
-    assert.equal(req.headers.authorization, 'Bearer sb_secret_test_key');
+    assert.equal(req.headers.authorization, undefined);
 
     const url = new URL(req.url, 'http://127.0.0.1');
     const table = url.pathname.replace(/^\/rest\/v1\//, '');
@@ -268,5 +268,25 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
     if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
     else process.env.SUPABASE_SECRET_KEY = prevKey;
     await new Promise((resolve) => mockSupabase.close(resolve));
+  }
+});
+
+test('createSupabaseStore sends Authorization Bearer header for legacy service_role JWT keys', async () => {
+  const { createSupabaseStore } = await import('../src/supabaseStore.js');
+  const legacyServer = http.createServer((req, res) => {
+    assert.equal(req.headers.apikey, 'eyJ.legacy.jwt');
+    assert.equal(req.headers.authorization, 'Bearer eyJ.legacy.jwt');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('[]');
+  });
+
+  await new Promise((resolve) => legacyServer.listen(0, '127.0.0.1', resolve));
+  const { port } = legacyServer.address();
+  try {
+    const store = createSupabaseStore({ url: `http://127.0.0.1:${port}`, key: 'eyJ.legacy.jwt' });
+    const players = await store.listPlayers();
+    assert.deepEqual(players, []);
+  } finally {
+    await new Promise((resolve) => legacyServer.close(resolve));
   }
 });

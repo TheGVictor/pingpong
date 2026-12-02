@@ -59,9 +59,11 @@ export function createSupabaseStore({ url, key }) {
   async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
     const headers = {
       apikey: key,
-      Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
     };
+    if (!key.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${key}`;
+    }
     if (prefer) {
       headers.Prefer = prefer;
     }

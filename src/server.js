@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { handleApiRequest } from './api.js';
 import { createDatabase } from './db.js';
+import { createSupabaseStore, getSupabaseConfig } from './supabaseStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -79,10 +80,14 @@ async function serveStaticFile(res, publicDir, reqPathname) {
  * @param {{ dbPath?: string, publicDir?: string }} options
  */
 export function createAppServer({
-  dbPath = process.env.PINGPONG_DB_PATH || DEFAULT_DB_PATH,
+  dbPath,
   publicDir = DEFAULT_PUBLIC_DIR,
 } = {}) {
-  const db = createDatabase(dbPath);
+  const explicitDbPath = dbPath || process.env.PINGPONG_DB_PATH;
+  const supabaseConfig = !explicitDbPath ? getSupabaseConfig() : null;
+  const db = supabaseConfig
+    ? createSupabaseStore(supabaseConfig)
+    : createDatabase(explicitDbPath || DEFAULT_DB_PATH);
   const resolvedPublicDir = path.resolve(publicDir);
 
   const server = http.createServer(async (req, res) => {
@@ -96,7 +101,7 @@ export function createAppServer({
   });
 
   server.on('close', () => {
-    db.close();
+    if (typeof db.close === 'function') db.close();
   });
 
   return { server, db };
