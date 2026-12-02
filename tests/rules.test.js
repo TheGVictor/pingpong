@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  DEFAULT_SETTINGS,
+  computeHeadToHead,
+  computePairingsSummary,
+  computeStandings,
+  validateMatchInput,
+} from '../src/rules.js';
+import { evaluateMatchPreview } from '../public/js/format.js';
+
+test('validateMatchInput accepts standard 7-point match results (direct 7)', () => {
+  const res1 = validateMatchInput({ player1Id: 1, player2Id: 2, score1: 7, score2: 4 });
+  assert.equal(res1.valid, true);
+  assert.equal(res1.winnerId, 1);
+
+  const res2 = validateMatchInput({ player1Id: 1, player2Id: 2, score1: 6, score2: 7 });
+  assert.equal(res2.valid, true);
+  assert.equal(res2.winnerId, 2);
+});
+
+test('validateMatchInput rejects invalid scores, ties, and same player', () => {
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 1, score1: 7, score2: 2 }).code,
+    'SAME_PLAYER',
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 7, score2: 7 }).code,
+    'TIE_NOT_ALLOWED',
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 6, score2: 3 }).code,
+    'TARGET_NOT_REACHED',
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: -1, score2: 7 }).code,
+    'INVALID_SCORE',
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 8, score2: 6 }).code,
+    'RULE_MISMATCH_WIN_BY_TWO',
+  );
+});
+
+test('validateMatchInput enforces win-by-two rule when enabled', () => {
+  const settings = { ...DEFAULT_SETTINGS, winByTwo: true };
+
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 7, score2: 5, settings }).valid,
+    true,
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 8, score2: 6, settings }).valid,
+    true,
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 10, score2: 8, settings }).valid,
+    true,
+  );
+
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 7, score2: 6, settings }).code,
+    'RULE_MISMATCH_DIRECT_SEVEN',
+  );
+  assert.equal(
+    validateMatchInput({ player1Id: 1, player2Id: 2, score1: 9, score2: 6, settings }).code,
+    'WIN_BY_TWO_REQUIRED',
+  );
+});
+
+test('computeStandings awards 3 points per win and applies head-to-head tiebreaker', () => {
+  const players = [
+    { id: 1, name: 'Gabriel Sancinetti', color: '#0f4c81', active: true },
+    { id: 2, name: 'Harlen Mendes', color: '#e65100', active: true },
+    { id: 3, name: 'Leonardo Magalhães', color: '#00796b', active: true },
+  ];
+
+  // Gabriel beats Harlen 7x6 (Gabriel H2H winner over Harlen)
+  // Harlen beats Leonardo 7x0 (Harlen has much higher overall point diff)
+  // Leonardo beats Gabriel 7x5 -> Wait: let's make Gabriel & Harlen tied at 3 pts (1V-1D) while Leonardo has 0 pts:
+  // Match 1: Gabriel 7 x 6 Harlen (Gabriel +1, Harlen -1)
+  // Match 2: Harlen 7 x 0 Leonardo (Harlen +7, net +6)
+  // Match 3: Gabriel 2 x 7 Leonardo? No, then all 3 have 1 win!
+  // Instead add 4th player to break 3-way tie cleanly:
+  players.push({ id: 4, name: 'Iuri Hidalgo', color: '#6a1b9a', active: true });
+
+  const matches = [
+    // Gabriel beats Harlen 7x6
+    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 6, playedAt: '2026-12-02T10:00:00Z' },
+    // Harlen crushes Iuri 7x0 -> Harlen 1V-1D (3 pts, diff +6)
+    { id: 2, player1Id: 2, player2Id: 4, score1: 7, score2: 0, playedAt: '2026-12-02T10:10:00Z' },
+    // Leonardo beats Gabriel 7x5 -> Gabriel 1V-1D (3 pts, diff -1), Leonardo 1V-0D
+    { id: 3, player1Id: 3, player2Id: 1, score1: 7, score2: 5, playedAt: '2026-12-02T10:20:00Z' },
+    // Iuri beats Leonardo 7x5 -> Leonardo 1V-1D (3 pts), Iuri 1V-1D (3 pts)
+    // Wait: let's keep Leonardo at 6 pts (2 wins) so ONLY Gabriel and Harlen tie at 3 pts!
+  ];
+
+  // Let Leonardo beat Iuri 7x1 too -> Leonardo 2V (6 pts), Iuri 0V (0 pts)
+  matches.push({
+    id: 4,
+    player1Id: 3,
+    player2Id: 4,
+    score1: 7,
+    score2: 1,
+    playedAt: '2026-12-02T10:30:00Z',
+  });
+
+  const standings = computeStandings(players, matches, DEFAULT_SETTINGS);
+
+  assert.equal(standings[0].name, 'Leonardo Magalhães');
+  assert.equal(standings[0].championshipPoints, 6);
+
+  // Gabriel (diff -1) must rank ahead of Harlen (diff +6) because Gabriel beat Harlen H2H!
+  assert.equal(standings[1].name, 'Gabriel Sancinetti');
+  assert.equal(standings[1].championshipPoints, 3);
+  assert.equal(standings[2].name, 'Harlen Mendes');
+  assert.equal(standings[2].championshipPoints, 3);
+
+  assert.equal(standings[3].name, 'Iuri Hidalgo');
+  assert.equal(standings[3].championshipPoints, 0);
+});
+
+test('computePairingsSummary tracks pending round-robin matchups across 7 players', () => {
+  const players = Array.from({ length: 7 }, (_, idx) => ({
+    id: idx + 1,
+    name: `Jogador ${idx + 1}`,
+    color: '#0f4c81',
+    active: true,
+  }));
+
+  const emptySummary = computePairingsSummary(players, []);
+  assert.equal(emptySummary.totalPairs, 21);
+  assert.equal(emptySummary.completedPairs, 0);
+  assert.equal(emptySummary.pending.length, 21);
+
+  const afterMatches = computePairingsSummary(players, [
+    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 3 },
+    { id: 2, player1Id: 2, player2Id: 1, score1: 7, score2: 5 }, // rematch of same pair
+  ]);
+  assert.equal(afterMatches.completedPairs, 1);
+  assert.equal(afterMatches.pending.length, 20);
+});
+
+test('computeHeadToHead aggregates matches in either player order', () => {
+  const h2h = computeHeadToHead(1, 2, [
+    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 4, playedAt: '2026-12-02T10:00:00Z' },
+    { id: 2, player1Id: 2, player2Id: 1, score1: 7, score2: 5, playedAt: '2026-12-02T11:00:00Z' },
+  ]);
+  assert.equal(h2h.totalMatches, 2);
+  assert.equal(h2h.winsA, 1);
+  assert.equal(h2h.winsB, 1);
+  assert.equal(h2h.pointsA, 12);
+  assert.equal(h2h.pointsB, 11);
+});
+
+test('client evaluateMatchPreview matches server validation for 7-point and win-by-two scores', () => {
+  assert.equal(
+    evaluateMatchPreview({
+      player1Id: 1,
+      player2Id: 2,
+      score1: 7,
+      score2: 6,
+      settings: DEFAULT_SETTINGS,
+    }).valid,
+    true,
+  );
+  assert.equal(
+    evaluateMatchPreview({
+      player1Id: 1,
+      player2Id: 2,
+      score1: 8,
+      score2: 6,
+      settings: DEFAULT_SETTINGS,
+    }).code,
+    'RULE_MISMATCH_WIN_BY_TWO',
+  );
+  assert.equal(
+    evaluateMatchPreview({
+      player1Id: 1,
+      player2Id: 2,
+      score1: 8,
+      score2: 6,
+      settings: { ...DEFAULT_SETTINGS, winByTwo: true },
+    }).valid,
+    true,
+  );
+});

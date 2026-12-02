@@ -1,0 +1,471 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  AVATAR_COLORS,
+  DEFAULT_SETTINGS,
+  INITIAL_PLAYERS,
+  normalizeName,
+  toNameKey,
+  validateMatchInput,
+  validateSettings,
+} from './rules.js';
+
+export { AVATAR_COLORS, INITIAL_PLAYERS };
+
+function mapPlayerRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    nickname: row.nickname || '',
+    color: row.color,
+    active: Boolean(row.active),
+    createdAt: row.created_at,
+  };
+}
+
+function mapMatchRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    player1Id: row.player1_id,
+    player2Id: row.player2_id,
+    score1: row.score1,
+    score2: row.score2,
+    notes: row.notes || '',
+    playedAt: row.played_at,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Open (or create) the SQLite database and return repository methods.
+ * @param {string} dbPath
+ */
+export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pingpong.db')) {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS players (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      nickname TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#0f4c81',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      player1_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      player2_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      score1 INTEGER NOT NULL,
+      score2 INTEGER NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      played_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      CHECK (player1_id != player2_id),
+      CHECK (score1 >= 0 AND score2 >= 0 AND score1 != score2)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_matches_played_at ON matches(played_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  function getSetting(key) {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? row.value : null;
+  }
+
+  function setSetting(key, value) {
+    db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    ).run(key, String(value));
+  }
+
+  function seedInitialData() {
+    const alreadySeeded = getSetting('initial_seed_done');
+    const countRow = db.prepare('SELECT COUNT(*) AS count FROM players').get();
+
+    if (!alreadySeeded && countRow.count === 0) {
+      const now = new Date().toISOString();
+      const insertPlayer = db.prepare(
+        'INSERT INTO players (name, nickname, color, active, created_at) VALUES (?, ?, ?, 1, ?)',
+      );
+      db.exec('BEGIN');
+      try {
+        for (const player of INITIAL_PLAYERS) {
+          insertPlayer.run(player.name, '', player.color, now);
+        }
+        setSetting('initial_seed_done', '1');
+        setSetting('championship_rules', JSON.stringify(DEFAULT_SETTINGS));
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    } else if (!alreadySeeded) {
+      setSetting('initial_seed_done', '1');
+    }
+
+    if (!getSetting('championship_rules')) {
+      setSetting('championship_rules', JSON.stringify(DEFAULT_SETTINGS));
+    }
+  }
+
+  seedInitialData();
+
+  function getSettings() {
+    const raw = getSetting('championship_rules');
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    try {
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT_SETTINGS, ...parsed };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  function updateSettings(patch) {
+    const current = getSettings();
+    const checked = validateSettings({ ...current, ...patch });
+    if (!checked.valid) {
+      return { error: checked.message, status: 400 };
+    }
+    setSetting('championship_rules', JSON.stringify(checked.settings));
+    return { settings: checked.settings };
+  }
+
+  function listPlayers() {
+    const rows = db
+      .prepare('SELECT id, name, nickname, color, active, created_at FROM players ORDER BY id ASC')
+      .all();
+    return rows.map(mapPlayerRow);
+  }
+
+  function getPlayerById(id) {
+    const row = db
+      .prepare('SELECT id, name, nickname, color, active, created_at FROM players WHERE id = ?')
+      .get(Number(id));
+    return mapPlayerRow(row);
+  }
+
+  function createPlayer({ name, nickname = '', color }) {
+    const cleanName = normalizeName(name);
+    if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
+      return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+    const cleanNickname = normalizeName(nickname).slice(0, 30);
+
+    const existing = listPlayers();
+    const targetKey = toNameKey(cleanName);
+    if (existing.some((p) => toNameKey(p.name) === targetKey)) {
+      return { error: `Já existe um jogador chamado "${cleanName}".`, status: 409 };
+    }
+
+    const chosenColor = /^#[0-9a-fA-F]{6}$/.test(String(color ?? ''))
+      ? color
+      : AVATAR_COLORS[existing.length % AVATAR_COLORS.length];
+
+    const now = new Date().toISOString();
+    const info = db
+      .prepare('INSERT INTO players (name, nickname, color, active, created_at) VALUES (?, ?, ?, 1, ?)')
+      .run(cleanName, cleanNickname, chosenColor, now);
+
+    return { player: getPlayerById(info.lastInsertRowid) };
+  }
+
+  function updatePlayer(id, patch) {
+    const player = getPlayerById(id);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+
+    const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
+    if (!nextName || nextName.length < 2 || nextName.length > 50) {
+      return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+
+    const existing = listPlayers();
+    const targetKey = toNameKey(nextName);
+    if (existing.some((p) => p.id !== player.id && toNameKey(p.name) === targetKey)) {
+      return { error: `Já existe outro jogador chamado "${nextName}".`, status: 409 };
+    }
+
+    const nextNickname =
+      patch.nickname !== undefined ? normalizeName(patch.nickname).slice(0, 30) : player.nickname;
+    const nextColor =
+      patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(patch.color))
+        ? patch.color
+        : player.color;
+    const nextActive = patch.active !== undefined ? (patch.active ? 1 : 0) : player.active ? 1 : 0;
+
+    db.prepare('UPDATE players SET name = ?, nickname = ?, color = ?, active = ? WHERE id = ?').run(
+      nextName,
+      nextNickname,
+      nextColor,
+      nextActive,
+      player.id,
+    );
+
+    return { player: getPlayerById(player.id) };
+  }
+
+  function deletePlayer(id) {
+    const player = getPlayerById(id);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+
+    const matchCountRow = db
+      .prepare('SELECT COUNT(*) AS count FROM matches WHERE player1_id = ? OR player2_id = ?')
+      .get(player.id, player.id);
+
+    db.prepare('DELETE FROM players WHERE id = ?').run(player.id);
+    return { deleted: player, removedMatches: matchCountRow.count };
+  }
+
+  function listMatches() {
+    const rows = db
+      .prepare(
+        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at FROM matches ORDER BY played_at DESC, id DESC',
+      )
+      .all();
+    return rows.map(mapMatchRow);
+  }
+
+  function getMatchById(id) {
+    const row = db
+      .prepare(
+        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at FROM matches WHERE id = ?',
+      )
+      .get(Number(id));
+    return mapMatchRow(row);
+  }
+
+  function normalizePlayedAt(value) {
+    if (!value) return new Date().toISOString();
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.toISOString();
+  }
+
+  function createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt }) {
+    const settings = getSettings();
+    const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const p1 = getPlayerById(player1Id);
+    const p2 = getPlayerById(player2Id);
+    if (!p1 || !p2) {
+      return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt = normalizePlayedAt(playedAt);
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
+    const now = new Date().toISOString();
+
+    const info = db
+      .prepare(
+        'INSERT INTO matches (player1_id, player2_id, score1, score2, notes, played_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        p1.id,
+        p2.id,
+        validation.score1,
+        validation.score2,
+        cleanNotes,
+        normalizedPlayedAt,
+        now,
+      );
+
+    return { match: getMatchById(info.lastInsertRowid) };
+  }
+
+  function updateMatch(id, patch) {
+    const current = getMatchById(id);
+    if (!current) {
+      return { error: 'Partida não encontrada.', status: 404 };
+    }
+
+    const nextPlayer1Id = patch.player1Id ?? current.player1Id;
+    const nextPlayer2Id = patch.player2Id ?? current.player2Id;
+    const nextScore1 = patch.score1 ?? current.score1;
+    const nextScore2 = patch.score2 ?? current.score2;
+    const settings = getSettings();
+
+    const validation = validateMatchInput({
+      player1Id: nextPlayer1Id,
+      player2Id: nextPlayer2Id,
+      score1: nextScore1,
+      score2: nextScore2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const p1 = getPlayerById(nextPlayer1Id);
+    const p2 = getPlayerById(nextPlayer2Id);
+    if (!p1 || !p2) {
+      return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt =
+      patch.playedAt !== undefined ? normalizePlayedAt(patch.playedAt) : current.playedAt;
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const nextNotes =
+      patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
+
+    db.prepare(
+      'UPDATE matches SET player1_id = ?, player2_id = ?, score1 = ?, score2 = ?, notes = ?, played_at = ? WHERE id = ?',
+    ).run(
+      p1.id,
+      p2.id,
+      validation.score1,
+      validation.score2,
+      nextNotes,
+      normalizedPlayedAt,
+      current.id,
+    );
+
+    return { match: getMatchById(current.id) };
+  }
+
+  function deleteMatch(id) {
+    const current = getMatchById(id);
+    if (!current) {
+      return { error: 'Partida não encontrada.', status: 404 };
+    }
+    db.prepare('DELETE FROM matches WHERE id = ?').run(current.id);
+    return { deleted: current };
+  }
+
+  function resetMatches() {
+    const info = db.prepare('DELETE FROM matches').run();
+    return { removedCount: info.changes };
+  }
+
+  function importSnapshot(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.players) || !Array.isArray(snapshot.matches)) {
+      return { error: 'Arquivo de backup inválido.', status: 400 };
+    }
+
+    const checkedSettings = validateSettings(snapshot.settings || DEFAULT_SETTINGS);
+    if (!checkedSettings.valid) {
+      return { error: checkedSettings.message, status: 400 };
+    }
+
+    const insertPlayer = db.prepare(
+      'INSERT INTO players (id, name, nickname, color, active, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const insertMatch = db.prepare(
+      'INSERT INTO matches (id, player1_id, player2_id, score1, score2, notes, played_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+
+    const validIds = new Set();
+    let importedPlayers = 0;
+    let importedMatches = 0;
+
+    db.exec('BEGIN');
+    try {
+      db.exec('DELETE FROM matches');
+      db.exec('DELETE FROM players');
+
+      snapshot.players.forEach((p, idx) => {
+        const cleanName = normalizeName(p.name);
+        if (cleanName.length < 2) return;
+        const pid = Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1;
+        const color = /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
+          ? p.color
+          : AVATAR_COLORS[idx % AVATAR_COLORS.length];
+        insertPlayer.run(
+          pid,
+          cleanName,
+          normalizeName(p.nickname || '').slice(0, 30),
+          color,
+          p.active === false ? 0 : 1,
+          p.createdAt || new Date().toISOString(),
+        );
+        validIds.add(pid);
+        importedPlayers += 1;
+      });
+
+      snapshot.matches.forEach((m, idx) => {
+        const p1 = Number(m.player1Id);
+        const p2 = Number(m.player2Id);
+        const s1 = Number(m.score1);
+        const s2 = Number(m.score2);
+        if (!validIds.has(p1) || !validIds.has(p2) || p1 === p2) return;
+        if (!Number.isInteger(s1) || !Number.isInteger(s2) || s1 < 0 || s2 < 0 || s1 === s2) return;
+        const mid = Number.isInteger(Number(m.id)) && Number(m.id) > 0 ? Number(m.id) : idx + 1;
+        const playedAt = normalizePlayedAt(m.playedAt) || new Date().toISOString();
+        insertMatch.run(
+          mid,
+          p1,
+          p2,
+          s1,
+          s2,
+          String(m.notes ?? '').trim().slice(0, 120),
+          playedAt,
+          m.createdAt || new Date().toISOString(),
+        );
+        importedMatches += 1;
+      });
+
+      setSetting('championship_rules', JSON.stringify(checkedSettings.settings));
+      setSetting('initial_seed_done', '1');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    return { importedPlayers, importedMatches };
+  }
+
+  function close() {
+    db.close();
+  }
+
+  return {
+    storageMode: 'sqlite',
+    getSettings,
+    updateSettings,
+    listPlayers,
+    getPlayerById,
+    createPlayer,
+    updatePlayer,
+    deletePlayer,
+    listMatches,
+    getMatchById,
+    createMatch,
+    updateMatch,
+    deleteMatch,
+    resetMatches,
+    importSnapshot,
+    close,
+  };
+}

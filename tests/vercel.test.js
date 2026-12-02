@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import vercelHandler from '../api/index.js';
+
+function createMockResponse() {
+  let statusCode = 200;
+  let headers = {};
+  const chunks = [];
+
+  return {
+    writeHead(status, hdrs = {}) {
+      statusCode = status;
+      headers = hdrs;
+    },
+    end(chunk) {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    },
+    json() {
+      return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    },
+    get status() {
+      return statusCode;
+    },
+    get headers() {
+      return headers;
+    },
+  };
+}
+
+function createMockRequest({ method = 'GET', url, body }) {
+  return {
+    method,
+    url,
+    headers: { host: 'pingpong.vercel.app' },
+    body,
+  };
+}
+
+test('Vercel handler signals browser-fallback cleanly when cloud Redis env vars are absent', async () => {
+  const prevKvUrl = process.env.KV_REST_API_URL;
+  const prevUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.KV_REST_API_URL;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+
+  try {
+    const req = createMockRequest({ url: '/api/index.js?__route=state' });
+    const res = createMockResponse();
+    await vercelHandler(req, res);
+
+    assert.equal(res.status, 200);
+    const data = res.json();
+    assert.equal(data.storageMode, 'browser-fallback');
+    assert.equal(data.unconfigured, true);
+  } finally {
+    if (prevKvUrl !== undefined) process.env.KV_REST_API_URL = prevKvUrl;
+    if (prevUpstashUrl !== undefined) process.env.UPSTASH_REDIS_REST_URL = prevUpstashUrl;
+  }
+});
+
+test('Vercel handler works end-to-end with Upstash Redis REST API and __route rewrite', async () => {
+  const kvStore = new Map();
+  const mockRedis = http.createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer test-token');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const [cmd, key, value] = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (cmd === 'GET') {
+      res.end(JSON.stringify({ result: kvStore.has(key) ? kvStore.get(key) : null }));
+    } else if (cmd === 'SET') {
+      kvStore.set(key, value);
+      res.end(JSON.stringify({ result: 'OK' }));
+    } else {
+      res.end(JSON.stringify({ error: 'unsupported' }));
+    }
+  });
+
+  await new Promise((resolve) => mockRedis.listen(0, '127.0.0.1', resolve));
+  const { port } = mockRedis.address();
+
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.UPSTASH_REDIS_REST_URL = `http://127.0.0.1:${port}`;
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token';
+
+  try {
+    // 1. Initial GET /api/state seeds all 7 players in cloud store
+    const resState = createMockResponse();
+    await vercelHandler(
+      createMockRequest({ method: 'GET', url: '/api/index.js?__route=state' }),
+      resState,
+    );
+    assert.equal(resState.status, 200);
+    const initial = resState.json();
+    assert.equal(initial.storageMode, 'cloud');
+    assert.equal(initial.players.length, 7);
+
+    // 2. POST /api/players with pre-parsed req.body (Vercel Node behavior)
+    const resCreatePlayer = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=players',
+        body: { name: 'Novo Nuvem' },
+      }),
+      resCreatePlayer,
+    );
+    assert.equal(resCreatePlayer.status, 201);
+    assert.equal(resCreatePlayer.json().state.players.length, 8);
+
+    // 3. POST /api/matches awards 3 championship points
+    const [p1, p2] = initial.players;
+    const resCreateMatch = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 4 },
+      }),
+      resCreateMatch,
+    );
+    assert.equal(resCreateMatch.status, 201);
+    assert.equal(resCreateMatch.json().state.standings[0].championshipPoints, 3);
+    assert.equal(resCreateMatch.json().state.matches.length, 1);
+
+    // 4. GET /api/h2h preserves query params after __route extraction
+    const resH2H = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'GET',
+        url: `/api/index.js?__route=h2h&playerA=${p1.id}&playerB=${p2.id}`,
+      }),
+      resH2H,
+    );
+    assert.equal(resH2H.status, 200);
+    assert.equal(resH2H.json().winsA, 1);
+  } finally {
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+    await new Promise((resolve) => mockRedis.close(resolve));
+  }
+});
+
+test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', async () => {
+  const storeMap = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+    },
+  };
+
+  try {
+    const { createBrowserStore } = await import('../public/js/browserRepo.js');
+    const browserRepo = createBrowserStore();
+    const initial = await browserRepo.getState();
+    assert.equal(initial.storageMode, 'browser');
+    assert.equal(initial.players.length, 7);
+
+    const [p1, p2] = initial.players;
+    const afterMatch = await browserRepo.createMatch({
+      player1Id: p1.id,
+      player2Id: p2.id,
+      score1: 7,
+      score2: 3,
+    });
+    assert.equal(afterMatch.state.standings[0].championshipPoints, 3);
+    assert.equal(afterMatch.state.matches.length, 1);
+
+    const created = await browserRepo.createPlayer({ name: 'Novo Local' });
+    assert.equal(created.state.players.length, 8);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});

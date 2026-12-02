@@ -1,0 +1,16 @@
+{
+  "name": "Campeonato de Ping Pong",
+  "short_name": "Ping Pong",
+  "description": "Sistema mobile-first para placares, jogadores e tabela do campeonato de ping pong.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#0f3d7a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
