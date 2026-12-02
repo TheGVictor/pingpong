@@ -37,13 +37,31 @@ function createMockRequest({ method = 'GET', url, body }) {
   };
 }
 
-test('Vercel handler signals browser-fallback cleanly when cloud Redis env vars are absent', async () => {
-  const prevKvUrl = process.env.KV_REST_API_URL;
-  const prevUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
-  delete process.env.KV_REST_API_URL;
-  delete process.env.UPSTASH_REDIS_REST_URL;
+function withoutCloudEnv(fn) {
+  const keys = [
+    'SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'SUPABASE_SECRET_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'KV_REST_API_URL',
+    'KV_REST_API_TOKEN',
+    'UPSTASH_REDIS_REST_URL',
+    'UPSTASH_REDIS_REST_TOKEN',
+  ];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) delete process.env[k];
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    });
+}
 
-  try {
+test('Vercel handler signals browser-fallback cleanly when cloud env vars are absent', async () => {
+  await withoutCloudEnv(async () => {
     const req = createMockRequest({ url: '/api/index.js?__route=state' });
     const res = createMockResponse();
     await vercelHandler(req, res);
@@ -52,10 +70,7 @@ test('Vercel handler signals browser-fallback cleanly when cloud Redis env vars 
     const data = res.json();
     assert.equal(data.storageMode, 'browser-fallback');
     assert.equal(data.unconfigured, true);
-  } finally {
-    if (prevKvUrl !== undefined) process.env.KV_REST_API_URL = prevKvUrl;
-    if (prevUpstashUrl !== undefined) process.env.UPSTASH_REDIS_REST_URL = prevUpstashUrl;
-  }
+  });
 });
 
 test('Vercel handler works end-to-end with Upstash Redis REST API and __route rewrite', async () => {

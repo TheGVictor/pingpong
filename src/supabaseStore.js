@@ -1,0 +1,474 @@
+import {
+  AVATAR_COLORS,
+  DEFAULT_SETTINGS,
+  normalizeName,
+  toNameKey,
+  validateMatchInput,
+  validateSettings,
+} from './rules.js';
+
+function mapPlayerRow(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name: row.name,
+    nickname: row.nickname || '',
+    color: row.color,
+    active: Boolean(row.active),
+    createdAt: row.created_at,
+  };
+}
+
+function mapMatchRow(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    player1Id: Number(row.player1_id),
+    player2Id: Number(row.player2_id),
+    score1: Number(row.score1),
+    score2: Number(row.score2),
+    notes: row.notes || '',
+    playedAt: row.played_at,
+    createdAt: row.created_at,
+  };
+}
+
+function normalizePlayedAt(value) {
+  if (!value) return new Date().toISOString();
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
+/**
+ * Resolve Supabase REST credentials from server-side environment variables.
+ */
+export function getSupabaseConfig(env = process.env) {
+  const url = env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || '';
+  const key = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !key) return null;
+  return { url: url.replace(/\/+$/, ''), key };
+}
+
+/**
+ * Create a repository backed by Supabase PostgREST API using server-side secret/service_role key.
+ */
+export function createSupabaseStore({ url, key }) {
+  const restBase = `${url}/rest/v1`;
+
+  async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
+    const headers = {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+    };
+    if (prefer) {
+      headers.Prefer = prefer;
+    }
+
+    const response = await fetch(`${restBase}${pathWithQuery}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+
+    if (!response.ok) {
+      const err = new Error(
+        (data && typeof data === 'object' && data.message) ||
+          `Erro no Supabase (${response.status}).`,
+      );
+      err.status = response.status;
+      err.pgCode = data && typeof data === 'object' ? data.code : undefined;
+      throw err;
+    }
+
+    return data;
+  }
+
+  async function getSettings() {
+    const rows = await restRequest(
+      '/settings?key=eq.championship_rules&select=value&limit=1',
+    );
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { ...DEFAULT_SETTINGS };
+    }
+    return { ...DEFAULT_SETTINGS, ...(rows[0].value || {}) };
+  }
+
+  async function updateSettings(patch) {
+    const current = await getSettings();
+    const checked = validateSettings({ ...current, ...patch });
+    if (!checked.valid) {
+      return { error: checked.message, status: 400 };
+    }
+
+    await restRequest('/settings?on_conflict=key', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=representation',
+      body: {
+        key: 'championship_rules',
+        value: checked.settings,
+        updated_at: new Date().toISOString(),
+      },
+    });
+
+    return { settings: checked.settings };
+  }
+
+  async function listPlayers() {
+    const rows = await restRequest(
+      '/players?select=id,name,nickname,color,active,created_at&order=id.asc',
+    );
+    return (rows || []).map(mapPlayerRow);
+  }
+
+  async function getPlayerById(id) {
+    const rows = await restRequest(
+      `/players?id=eq.${Number(id)}&select=id,name,nickname,color,active,created_at&limit=1`,
+    );
+    return rows && rows.length > 0 ? mapPlayerRow(rows[0]) : null;
+  }
+
+  async function createPlayer({ name, nickname = '', color }) {
+    const cleanName = normalizeName(name);
+    if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
+      return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+    const cleanNickname = normalizeName(nickname).slice(0, 30);
+
+    const existing = await listPlayers();
+    const targetKey = toNameKey(cleanName);
+    if (existing.some((p) => toNameKey(p.name) === targetKey)) {
+      return { error: `Já existe um jogador chamado "${cleanName}".`, status: 409 };
+    }
+
+    const chosenColor = /^#[0-9a-fA-F]{6}$/.test(String(color ?? ''))
+      ? color
+      : AVATAR_COLORS[existing.length % AVATAR_COLORS.length];
+
+    try {
+      const rows = await restRequest('/players', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: {
+          name: cleanName,
+          nickname: cleanNickname,
+          color: chosenColor,
+          active: true,
+        },
+      });
+      return { player: mapPlayerRow(rows[0]) };
+    } catch (error) {
+      if (error.pgCode === '23505') {
+        return { error: `Já existe um jogador chamado "${cleanName}".`, status: 409 };
+      }
+      throw error;
+    }
+  }
+
+  async function updatePlayer(id, patch) {
+    const player = await getPlayerById(id);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+
+    const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
+    if (!nextName || nextName.length < 2 || nextName.length > 50) {
+      return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+
+    const existing = await listPlayers();
+    const targetKey = toNameKey(nextName);
+    if (existing.some((p) => p.id !== player.id && toNameKey(p.name) === targetKey)) {
+      return { error: `Já existe outro jogador chamado "${nextName}".`, status: 409 };
+    }
+
+    const nextNickname =
+      patch.nickname !== undefined ? normalizeName(patch.nickname).slice(0, 30) : player.nickname;
+    const nextColor =
+      patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(patch.color))
+        ? patch.color
+        : player.color;
+    const nextActive = patch.active !== undefined ? Boolean(patch.active) : player.active;
+
+    try {
+      const rows = await restRequest(`/players?id=eq.${player.id}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: {
+          name: nextName,
+          nickname: nextNickname,
+          color: nextColor,
+          active: nextActive,
+        },
+      });
+      return { player: mapPlayerRow(rows[0]) };
+    } catch (error) {
+      if (error.pgCode === '23505') {
+        return { error: `Já existe outro jogador chamado "${nextName}".`, status: 409 };
+      }
+      throw error;
+    }
+  }
+
+  async function deletePlayer(id) {
+    const player = await getPlayerById(id);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+
+    const related = await restRequest(
+      `/matches?or=(player1_id.eq.${player.id},player2_id.eq.${player.id})&select=id`,
+    );
+    const removedMatches = Array.isArray(related) ? related.length : 0;
+
+    await restRequest(`/players?id=eq.${player.id}`, {
+      method: 'DELETE',
+      prefer: 'return=representation',
+    });
+
+    return { deleted: player, removedMatches };
+  }
+
+  async function listMatches() {
+    const rows = await restRequest(
+      '/matches?select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
+    );
+    return (rows || []).map(mapMatchRow);
+  }
+
+  async function getMatchById(id) {
+    const rows = await restRequest(
+      `/matches?id=eq.${Number(id)}&select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&limit=1`,
+    );
+    return rows && rows.length > 0 ? mapMatchRow(rows[0]) : null;
+  }
+
+  async function createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt }) {
+    const settings = await getSettings();
+    const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const [p1, p2] = await Promise.all([getPlayerById(player1Id), getPlayerById(player2Id)]);
+    if (!p1 || !p2) {
+      return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt = normalizePlayedAt(playedAt);
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const rows = await restRequest('/matches', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: {
+        player1_id: p1.id,
+        player2_id: p2.id,
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: String(notes ?? '').trim().slice(0, 120),
+        played_at: normalizedPlayedAt,
+      },
+    });
+
+    return { match: mapMatchRow(rows[0]) };
+  }
+
+  async function updateMatch(id, patch) {
+    const current = await getMatchById(id);
+    if (!current) {
+      return { error: 'Partida não encontrada.', status: 404 };
+    }
+
+    const nextPlayer1Id = patch.player1Id ?? current.player1Id;
+    const nextPlayer2Id = patch.player2Id ?? current.player2Id;
+    const nextScore1 = patch.score1 ?? current.score1;
+    const nextScore2 = patch.score2 ?? current.score2;
+    const settings = await getSettings();
+
+    const validation = validateMatchInput({
+      player1Id: nextPlayer1Id,
+      player2Id: nextPlayer2Id,
+      score1: nextScore1,
+      score2: nextScore2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const [p1, p2] = await Promise.all([
+      getPlayerById(nextPlayer1Id),
+      getPlayerById(nextPlayer2Id),
+    ]);
+    if (!p1 || !p2) {
+      return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt =
+      patch.playedAt !== undefined ? normalizePlayedAt(patch.playedAt) : current.playedAt;
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const nextNotes =
+      patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
+
+    const rows = await restRequest(`/matches?id=eq.${current.id}`, {
+      method: 'PATCH',
+      prefer: 'return=representation',
+      body: {
+        player1_id: p1.id,
+        player2_id: p2.id,
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: nextNotes,
+        played_at: normalizedPlayedAt,
+      },
+    });
+
+    return { match: mapMatchRow(rows[0]) };
+  }
+
+  async function deleteMatch(id) {
+    const current = await getMatchById(id);
+    if (!current) {
+      return { error: 'Partida não encontrada.', status: 404 };
+    }
+
+    await restRequest(`/matches?id=eq.${current.id}`, {
+      method: 'DELETE',
+      prefer: 'return=representation',
+    });
+
+    return { deleted: current };
+  }
+
+  async function resetMatches() {
+    const deletedRows = await restRequest('/matches?id=gt.0', {
+      method: 'DELETE',
+      prefer: 'return=representation',
+    });
+    return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
+  }
+
+  async function importSnapshot(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.players) || !Array.isArray(snapshot.matches)) {
+      return { error: 'Arquivo de backup inválido.', status: 400 };
+    }
+
+    const checkedSettings = validateSettings(snapshot.settings || DEFAULT_SETTINGS);
+    if (!checkedSettings.valid) {
+      return { error: checkedSettings.message, status: 400 };
+    }
+
+    // Clear existing matches and players before restoring backup
+    await restRequest('/matches?id=gt.0', { method: 'DELETE' });
+    await restRequest('/players?id=gt.0', { method: 'DELETE' });
+
+    const seenNames = new Set();
+    const idMap = new Map();
+    const playersToInsert = [];
+
+    snapshot.players.forEach((p, idx) => {
+      const cleanName = normalizeName(p.name);
+      const key = toNameKey(cleanName);
+      if (cleanName.length < 2 || seenNames.has(key)) return;
+      seenNames.add(key);
+
+      const oldId = Number(p.id);
+      const color = /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
+        ? p.color
+        : AVATAR_COLORS[playersToInsert.length % AVATAR_COLORS.length];
+
+      playersToInsert.push({
+        oldId: Number.isInteger(oldId) && oldId > 0 ? oldId : idx + 1,
+        row: {
+          name: cleanName,
+          nickname: normalizeName(p.nickname || '').slice(0, 30),
+          color,
+          active: p.active !== false,
+          created_at: p.createdAt || new Date().toISOString(),
+        },
+      });
+    });
+
+    let importedPlayers = 0;
+    if (playersToInsert.length > 0) {
+      const inserted = await restRequest('/players', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: playersToInsert.map((item) => item.row),
+      });
+      inserted.forEach((row, index) => {
+        idMap.set(playersToInsert[index].oldId, Number(row.id));
+      });
+      importedPlayers = inserted.length;
+    }
+
+    const matchesToInsert = [];
+    for (const m of snapshot.matches) {
+      const mappedP1 = idMap.get(Number(m.player1Id));
+      const mappedP2 = idMap.get(Number(m.player2Id));
+      const s1 = Number(m.score1);
+      const s2 = Number(m.score2);
+      if (!mappedP1 || !mappedP2 || mappedP1 === mappedP2) continue;
+      if (!Number.isInteger(s1) || !Number.isInteger(s2) || s1 < 0 || s2 < 0 || s1 === s2) continue;
+
+      matchesToInsert.push({
+        player1_id: mappedP1,
+        player2_id: mappedP2,
+        score1: s1,
+        score2: s2,
+        notes: String(m.notes ?? '').trim().slice(0, 120),
+        played_at: normalizePlayedAt(m.playedAt) || new Date().toISOString(),
+        created_at: m.createdAt || new Date().toISOString(),
+      });
+    }
+
+    let importedMatches = 0;
+    if (matchesToInsert.length > 0) {
+      const insertedMatches = await restRequest('/matches', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: matchesToInsert,
+      });
+      importedMatches = insertedMatches.length;
+    }
+
+    await updateSettings(checkedSettings.settings);
+
+    return { importedPlayers, importedMatches };
+  }
+
+  return {
+    storageMode: 'supabase',
+    getSettings,
+    updateSettings,
+    listPlayers,
+    getPlayerById,
+    createPlayer,
+    updatePlayer,
+    deletePlayer,
+    listMatches,
+    getMatchById,
+    createMatch,
+    updateMatch,
+    deleteMatch,
+    resetMatches,
+    importSnapshot,
+  };
+}

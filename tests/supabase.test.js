@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import vercelHandler from '../api/index.js';
+import { INITIAL_PLAYERS } from '../src/rules.js';
+
+function createMockResponse() {
+  let statusCode = 200;
+  const chunks = [];
+
+  return {
+    writeHead(status) {
+      statusCode = status;
+    },
+    end(chunk) {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    },
+    json() {
+      return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    },
+    get status() {
+      return statusCode;
+    },
+  };
+}
+
+function createMockRequest({ method = 'GET', url, body }) {
+  return {
+    method,
+    url,
+    headers: { host: 'pingpong.vercel.app' },
+    body,
+  };
+}
+
+function createMockPostgrestServer() {
+  let nextPlayerId = INITIAL_PLAYERS.length + 1;
+  let nextMatchId = 1;
+
+  const state = {
+    players: INITIAL_PLAYERS.map((p, idx) => ({
+      id: idx + 1,
+      name: p.name,
+      nickname: '',
+      color: p.color,
+      active: true,
+      created_at: '2026-12-02T16:40:00Z',
+    })),
+    matches: [],
+    settings: [
+      {
+        key: 'championship_rules',
+        value: {
+          pointsToWin: 7,
+          pointsPerWin: 3,
+          winByTwo: false,
+          championshipName: 'Campeonato de Ping Pong',
+        },
+        updated_at: '2026-12-02T16:40:00Z',
+      },
+    ],
+  };
+
+  const server = http.createServer(async (req, res) => {
+    assert.equal(req.headers.apikey, 'sb_secret_test_key');
+    assert.equal(req.headers.authorization, 'Bearer sb_secret_test_key');
+
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const table = url.pathname.replace(/^\/rest\/v1\//, '');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rawBody = Buffer.concat(chunks).toString('utf-8');
+    const body = rawBody ? JSON.parse(rawBody) : null;
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+
+    if (table === 'settings') {
+      if (req.method === 'GET') {
+        res.end(JSON.stringify(state.settings.filter((s) => s.key === 'championship_rules')));
+        return;
+      }
+      if (req.method === 'POST') {
+        const idx = state.settings.findIndex((s) => s.key === body.key);
+        if (idx >= 0) state.settings[idx] = body;
+        else state.settings.push(body);
+        res.end(JSON.stringify([body]));
+        return;
+      }
+    }
+
+    if (table === 'players') {
+      const idFilter = url.searchParams.get('id');
+      const eqId = idFilter?.startsWith('eq.') ? Number(idFilter.slice(3)) : null;
+
+      if (req.method === 'GET') {
+        const rows = eqId ? state.players.filter((p) => p.id === eqId) : [...state.players];
+        res.end(JSON.stringify(rows));
+        return;
+      }
+      if (req.method === 'POST') {
+        const items = Array.isArray(body) ? body : [body];
+        const inserted = items.map((item) => {
+          const row = {
+            id: nextPlayerId++,
+            name: item.name,
+            nickname: item.nickname ?? '',
+            color: item.color ?? '#0f4c81',
+            active: item.active !== false,
+            created_at: item.created_at ?? new Date().toISOString(),
+          };
+          state.players.push(row);
+          return row;
+        });
+        res.end(JSON.stringify(inserted));
+        return;
+      }
+      if (req.method === 'PATCH') {
+        const target = state.players.find((p) => p.id === eqId);
+        Object.assign(target, body);
+        res.end(JSON.stringify([target]));
+        return;
+      }
+      if (req.method === 'DELETE') {
+        if (idFilter === 'gt.0') {
+          const removed = [...state.players];
+          state.players = [];
+          state.matches = [];
+          res.end(JSON.stringify(removed));
+          return;
+        }
+        const idx = state.players.findIndex((p) => p.id === eqId);
+        const [removed] = state.players.splice(idx, 1);
+        state.matches = state.matches.filter(
+          (m) => m.player1_id !== eqId && m.player2_id !== eqId,
+        );
+        res.end(JSON.stringify([removed]));
+        return;
+      }
+    }
+
+    if (table === 'matches') {
+      const idFilter = url.searchParams.get('id');
+      const eqId = idFilter?.startsWith('eq.') ? Number(idFilter.slice(3)) : null;
+      const orFilter = url.searchParams.get('or');
+
+      if (req.method === 'GET') {
+        let rows = [...state.matches];
+        if (eqId) rows = rows.filter((m) => m.id === eqId);
+        if (orFilter) {
+          const matchNum = Number(orFilter.match(/\d+/)?.[0]);
+          rows = rows.filter((m) => m.player1_id === matchNum || m.player2_id === matchNum);
+        }
+        res.end(JSON.stringify(rows));
+        return;
+      }
+      if (req.method === 'POST') {
+        const items = Array.isArray(body) ? body : [body];
+        const inserted = items.map((item) => {
+          const row = {
+            id: nextMatchId++,
+            player1_id: item.player1_id,
+            player2_id: item.player2_id,
+            score1: item.score1,
+            score2: item.score2,
+            notes: item.notes ?? '',
+            played_at: item.played_at ?? new Date().toISOString(),
+            created_at: item.created_at ?? new Date().toISOString(),
+          };
+          state.matches.push(row);
+          return row;
+        });
+        res.end(JSON.stringify(inserted));
+        return;
+      }
+      if (req.method === 'PATCH') {
+        const target = state.matches.find((m) => m.id === eqId);
+        Object.assign(target, body);
+        res.end(JSON.stringify([target]));
+        return;
+      }
+      if (req.method === 'DELETE') {
+        if (idFilter === 'gt.0') {
+          const removed = [...state.matches];
+          state.matches = [];
+          res.end(JSON.stringify(removed));
+          return;
+        }
+        const idx = state.matches.findIndex((m) => m.id === eqId);
+        const [removed] = state.matches.splice(idx, 1);
+        res.end(JSON.stringify([removed]));
+        return;
+      }
+    }
+
+    res.writeHead(404);
+    res.end(JSON.stringify({ message: 'Unknown route' }));
+  });
+
+  return server;
+}
+
+test('Vercel handler integrates with Supabase PostgREST end-to-end', async () => {
+  const mockSupabase = createMockPostgrestServer();
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  const { port } = mockSupabase.address();
+
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SECRET_KEY;
+  process.env.SUPABASE_URL = `http://127.0.0.1:${port}`;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key';
+
+  try {
+    // 1. State returns storageMode 'supabase' and all 7 initial players
+    const stateRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({ method: 'GET', url: '/api/index.js?__route=state' }),
+      stateRes,
+    );
+    assert.equal(stateRes.status, 200);
+    const initial = stateRes.json();
+    assert.equal(initial.storageMode, 'supabase');
+    assert.equal(initial.players.length, 7);
+
+    // 2. Create and edit player
+    const createPlayerRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=players',
+        body: { name: 'Convidado Supabase' },
+      }),
+      createPlayerRes,
+    );
+    assert.equal(createPlayerRes.status, 201);
+    const createdPlayer = createPlayerRes.json().player;
+    assert.equal(createdPlayer.name, 'Convidado Supabase');
+
+    // 3. Create match (Gabriel 7 x 3 Harlen -> Gabriel 3 pts)
+    const [gabriel, harlen] = initial.players;
+    const matchRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        body: { player1Id: gabriel.id, player2Id: harlen.id, score1: 7, score2: 3 },
+      }),
+      matchRes,
+    );
+    assert.equal(matchRes.status, 201);
+    assert.equal(matchRes.json().state.standings[0].championshipPoints, 3);
+    assert.equal(matchRes.json().state.standings[0].name, 'Gabriel Sancinetti');
+
+    // 4. Delete player cascades matches cleanly
+    const delPlayerRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'DELETE',
+        url: `/api/index.js?__route=players/${gabriel.id}`,
+      }),
+      delPlayerRes,
+    );
+    assert.equal(delPlayerRes.status, 200);
+    assert.equal(delPlayerRes.json().removedMatches, 1);
+    assert.equal(delPlayerRes.json().state.matches.length, 0);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevKey;
+    await new Promise((resolve) => mockSupabase.close(resolve));
+  }
+});

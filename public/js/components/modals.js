@@ -764,6 +764,12 @@ export function openPlayerDetailModal({
 }
 
 function getStorageModeCopy(mode) {
+  if (mode === 'supabase') {
+    return {
+      label: 'Nuvem Sincronizada (Supabase Postgres)',
+      desc: 'Todos os celulares compartilham os mesmos resultados salvos no banco Postgres do Supabase.',
+    };
+  }
   if (mode === 'cloud') {
     return {
       label: 'Nuvem Sincronizada (Upstash Redis / Vercel KV)',
@@ -778,7 +784,7 @@ function getStorageModeCopy(mode) {
   }
   return {
     label: 'Salvo neste navegador (LocalStorage)',
-    desc: 'Para sincronizar entre vários celulares na Vercel, adicione um banco Upstash Redis gratuito no Marketplace da Vercel e faça redeploy.',
+    desc: 'Para sincronizar entre vários celulares na Vercel, configure SUPABASE_URL e SUPABASE_SECRET_KEY nas variáveis de ambiente da Vercel e faça redeploy.',
   };
 }
 

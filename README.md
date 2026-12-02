@@ -28,17 +28,18 @@ Requer **Node.js >= 22** (sem dependências externas para instalar):
 npm start
 ```
 
-O servidor inicia na porta `3000` e exibe o link local e o link da sua rede Wi-Fi para abrir no celular. Dados ficam salvos em `data/pingpong.db`.
+O servidor inicia na porta `3000` e exibe o link local e o link da sua rede Wi-Fi para abrir no celular. Dados locais ficam salvos em `data/pingpong.db`.
 
-## Hospedar na Vercel
+## Hospedar na Vercel com Supabase (Postgres)
 
-O projeto já inclui [vercel.json](vercel.json) e a função serverless [api/index.js](api/index.js):
+O projeto inclui [vercel.json](vercel.json), a função serverless [api/index.js](api/index.js) e o adaptador [src/supabaseStore.js](src/supabaseStore.js):
 
-1. Suba o repositório no GitHub (ou use `npx vercel` na pasta do projeto).
-2. Importe na Vercel com **Framework Preset: Other** (não precisa comando de build).
-3. **Dois modos de funcionamento na Vercel:**
-   - **Sem configurar banco:** funciona imediatamente usando o armazenamento local do navegador (`localStorage`), com backup **Exportar / Importar JSON**.
-   - **Sincronizado entre todos os celulares (recomendado):** no painel do projeto na Vercel, vá em **Storage / Marketplace → Upstash for Redis** (plano gratuito), conecte ao projeto (define `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` ou `KV_REST_API_URL` / `KV_REST_API_TOKEN`) e faça **Redeploy**.
+1. No painel da Vercel (**Project → Settings → Environment Variables**), adicione:
+   - `SUPABASE_URL`: URL do projeto Supabase (ex.: `https://pcmzsqoritvjuiymzkjw.supabase.co`)
+   - `SUPABASE_SECRET_KEY`: Secret key do projeto Supabase (`sb_secret_...` ou `service_role`, encontrada em **Project Settings → API Keys**)
+2. Faça **Redeploy** na Vercel (o schema SQL em [supabase/migrations/20261202000001_init_pingpong.sql](supabase/migrations/20261202000001_init_pingpong.sql) já cria as tabelas `players`, `matches` e `settings` com os 7 jogadores).
+
+*(Opcional: também há suporte a Upstash Redis via `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`, e fallback automático em `localStorage` se nenhuma variável de nuvem estiver configurada.)*
 
 ## Testes automatizados
 

@@ -1,4 +1,5 @@
 import { handleApiRequest } from '../src/api.js';
+import { createSupabaseStore, getSupabaseConfig } from '../src/supabaseStore.js';
 import { createUpstashStore, getUpstashConfig } from '../src/upstashStore.js';
 
 function resolveRequestUrl(req) {
@@ -17,9 +18,17 @@ function resolveRequestUrl(req) {
 
 export default async function handler(req, res) {
   const url = resolveRequestUrl(req);
+  const supabaseConfig = getSupabaseConfig();
   const upstashConfig = getUpstashConfig();
 
-  if (!upstashConfig) {
+  let store = null;
+  if (supabaseConfig) {
+    store = createSupabaseStore(supabaseConfig);
+  } else if (upstashConfig) {
+    store = createUpstashStore(upstashConfig);
+  }
+
+  if (!store) {
     if (url.pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, storageMode: 'browser-fallback' }));
@@ -40,6 +49,5 @@ export default async function handler(req, res) {
     return;
   }
 
-  const store = createUpstashStore(upstashConfig);
   await handleApiRequest(req, res, url, store);
 }
