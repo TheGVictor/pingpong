@@ -299,3 +299,62 @@ test('createSupabaseStore sends Authorization Bearer header for legacy service_r
     await new Promise((resolve) => legacyServer.close(resolve));
   }
 });
+
+test('validateSupabaseConfig and handler report clear errors for swapped JWT URL or anon/publishable key', async () => {
+  const { validateSupabaseConfig } = await import('../src/supabaseStore.js');
+
+  const encodeJwt = (payload) =>
+    `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+
+  const jwtUrlCheck = validateSupabaseConfig({
+    url: encodeJwt({ role: 'anon' }),
+    key: 'sb_secret_test_key',
+  });
+  assert.equal(jwtUrlCheck.valid, false);
+  assert.match(jwtUrlCheck.message, /SUPABASE_URL inválida/);
+  assert.match(jwtUrlCheck.message, /chave\/token no lugar da URL/);
+
+  const pgUrlCheck = validateSupabaseConfig({
+    url: 'postgresql://postgres:pass@db.example.supabase.co:5432/postgres',
+    key: 'sb_secret_test_key',
+  });
+  assert.equal(pgUrlCheck.valid, false);
+  assert.match(pgUrlCheck.message, /Project URL HTTPS/);
+
+  const publishableCheck = validateSupabaseConfig({
+    url: 'https://example.supabase.co',
+    key: 'sb_publishable_123',
+  });
+  assert.equal(publishableCheck.valid, false);
+  assert.match(publishableCheck.message, /chave pública/);
+
+  const anonJwtCheck = validateSupabaseConfig({
+    url: 'https://example.supabase.co',
+    key: encodeJwt({ role: 'anon' }),
+  });
+  assert.equal(anonJwtCheck.valid, false);
+  assert.match(anonJwtCheck.message, /anon\/publishable/);
+
+  const serviceJwtCheck = validateSupabaseConfig({
+    url: 'https://example.supabase.co/',
+    key: encodeJwt({ role: 'service_role' }),
+  });
+  assert.equal(serviceJwtCheck.valid, true);
+  assert.equal(serviceJwtCheck.url, 'https://example.supabase.co');
+
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SECRET_KEY;
+  process.env.SUPABASE_URL = encodeJwt({ role: 'anon' });
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key';
+  try {
+    const res = createMockResponse();
+    await vercelHandler(createMockRequest({ url: '/api/index.js?__route=state' }), res);
+    assert.equal(res.status, 500);
+    assert.match(res.json().error, /SUPABASE_URL inválida/);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevKey;
+  }
+});

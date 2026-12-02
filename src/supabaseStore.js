@@ -61,19 +61,96 @@ export function getSupabaseConfig(env = process.env) {
   return { url, key };
 }
 
+function decodeJwtPayload(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function validateSupabaseConfig({ url, key } = {}) {
+  const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+  const cleanKey = String(key || '').trim();
+
+  if (!cleanUrl) {
+    return { valid: false, message: 'SUPABASE_URL não informada.' };
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(cleanUrl);
+  } catch {
+    parsedUrl = null;
+  }
+
+  if (!parsedUrl) {
+    if (cleanUrl.startsWith('eyJ') || cleanUrl.startsWith('sb_')) {
+      return {
+        valid: false,
+        message:
+          'SUPABASE_URL inválida: foi colada uma chave/token no lugar da URL. Informe a Project URL do Supabase (https://<project-ref>.supabase.co) na Vercel e faça Redeploy.',
+      };
+    }
+    return {
+      valid: false,
+      message:
+        'SUPABASE_URL inválida: informe uma URL completa começando com https:// (https://<project-ref>.supabase.co) na Vercel e faça Redeploy.',
+    };
+  }
+
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    return {
+      valid: false,
+      message:
+        'SUPABASE_URL inválida: use a Project URL HTTPS do Supabase (https://<project-ref>.supabase.co), não a string de conexão Postgres.',
+    };
+  }
+
+  if (!cleanKey) {
+    return { valid: false, message: 'SUPABASE_SECRET_KEY não informada.' };
+  }
+
+  const jwtPayload = decodeJwtPayload(cleanKey);
+  if (
+    cleanKey.startsWith('sb_publishable_') ||
+    jwtPayload?.role === 'anon' ||
+    jwtPayload?.role === 'authenticated'
+  ) {
+    return {
+      valid: false,
+      message:
+        'SUPABASE_SECRET_KEY está usando a chave pública (anon/publishable). Substitua pela Secret key (sb_secret_... ou service_role) na Vercel e faça Redeploy.',
+    };
+  }
+
+  return { valid: true, url: cleanUrl, key: cleanKey };
+}
+
 /**
  * Create a repository backed by Supabase PostgREST API using server-side secret/service_role key.
  */
 export function createSupabaseStore({ url, key }) {
-  const restBase = `${url}/rest/v1`;
+  const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+  const cleanKey = String(key || '').trim();
+  const restBase = `${cleanUrl}/rest/v1`;
 
   async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
+    const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
+    if (!configCheck.valid) {
+      const err = new Error(configCheck.message);
+      err.status = 500;
+      throw err;
+    }
+
     const headers = {
-      apikey: key,
+      apikey: cleanKey,
       'Content-Type': 'application/json',
     };
-    if (!key.startsWith('sb_')) {
-      headers.Authorization = `Bearer ${key}`;
+    if (!cleanKey.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${cleanKey}`;
     }
     if (prefer) {
       headers.Prefer = prefer;
