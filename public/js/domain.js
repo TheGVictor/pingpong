@@ -41,6 +41,24 @@ export function toNameKey(name) {
   return normalizeName(name).toLocaleLowerCase('pt-BR');
 }
 
+export function sanitizePhotoUrl(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return { valid: true, photoUrl: '' };
+  if (/^https?:\/\/\S+$/i.test(value) && value.length <= 2048) {
+    return { valid: true, photoUrl: value };
+  }
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value) &&
+    value.length <= 250000
+  ) {
+    return { valid: true, photoUrl: value };
+  }
+  return {
+    valid: false,
+    message: 'Foto inválida. Use uma imagem PNG/JPG/WebP ou URL http(s).',
+  };
+}
+
 /**
  * Validate championship settings patch values.
  * @param {object} input
@@ -175,6 +193,7 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
       name: player.name,
       nickname: player.nickname || '',
       color: player.color,
+      photoUrl: player.photoUrl || '',
       active: Boolean(player.active),
       played: 0,
       wins: 0,
@@ -352,8 +371,10 @@ export function buildChampionshipSnapshot({ settings, players, matches, storageM
         ...m,
         player1Name: p1?.name ?? 'Jogador removido',
         player1Color: p1?.color ?? '#64748b',
+        player1PhotoUrl: p1?.photoUrl ?? '',
         player2Name: p2?.name ?? 'Jogador removido',
         player2Color: p2?.color ?? '#64748b',
+        player2PhotoUrl: p2?.photoUrl ?? '',
         winnerId: m.score1 > m.score2 ? m.player1Id : m.player2Id,
       };
     });
@@ -365,9 +386,11 @@ export function buildChampionshipSnapshot({ settings, players, matches, storageM
     const stats = standingsById.get(p.id);
     return {
       ...p,
+      photoUrl: p.photoUrl || '',
       played: stats?.played ?? 0,
       wins: stats?.wins ?? 0,
       losses: stats?.losses ?? 0,
+      winRate: stats?.winRate ?? 0,
       championshipPoints: stats?.championshipPoints ?? 0,
       pointDiff: stats?.pointDiff ?? 0,
       rank: stats?.rank ?? null,

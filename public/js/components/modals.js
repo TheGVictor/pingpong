@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import {
   AVATAR_COLORS,
+  compressAvatarFile,
   escapeHtml,
   evaluateMatchPreview,
   formatDateTime,
@@ -414,7 +415,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
         ? await api.updateMatch(match.id, payload)
         : await api.createMatch(payload);
       onSuccess(res.state);
-      onToast(match ? 'Partida atualizada!' : 'Placar salvo na tabela!');
+      onToast(match ? 'Partida atualizada!' : 'Placar salvo!');
       close();
     } catch (error) {
       onToast(error.message, true);
@@ -425,15 +426,56 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   syncAll();
 }
 
-export function openPlayerModal({ modalRoot, player = null, state, onSuccess, onToast }) {
+export function openPlayerModal({
+  modalRoot,
+  player = null,
+  state,
+  onSuccess,
+  onDeleteRequest,
+  onToast,
+}) {
   let selectedColor =
     player?.color || AVATAR_COLORS[state.players.length % AVATAR_COLORS.length];
+  let photoUrl = player?.photoUrl || '';
 
   const { close } = createModalHost(
     modalRoot,
     player ? 'Editar Jogador' : 'Novo Jogador',
     `
       <form id="player-form" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="photo-upload-row">
+          <div id="player-photo-preview"></div>
+          <div class="photo-upload-actions">
+            <label for="player-photo-file" class="btn btn-sm btn-secondary">
+              Escolher foto
+            </label>
+            <input type="file" id="player-photo-file" accept="image/*" hidden />
+            <button
+              type="button"
+              id="remove-photo-btn"
+              class="btn btn-sm btn-danger-outline"
+              style="${photoUrl ? '' : 'display:none;'}"
+            >
+              Remover foto
+            </button>
+          </div>
+        </div>
+
+        <details>
+          <summary style="font-size:0.78rem;font-weight:700;color:var(--text-muted);cursor:pointer;">
+            Ou colar link da foto (URL)
+          </summary>
+          <div class="field-group" style="margin-top:8px;">
+            <input
+              type="url"
+              id="player-photo-url"
+              class="input"
+              placeholder="https://..."
+              value="${photoUrl.startsWith('http') ? escapeHtml(photoUrl) : ''}"
+            />
+          </div>
+        </details>
+
         <div class="field-group">
           <label class="field-label" for="player-name-input">Nome do jogador *</label>
           <input
@@ -461,7 +503,7 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
         </div>
 
         <div class="field-group">
-          <span class="field-label">Cor do avatar</span>
+          <span class="field-label">Cor do avatar (quando sem foto)</span>
           <div class="color-swatches" id="color-swatches">
             ${AVATAR_COLORS.map(
               (c) => `
@@ -501,9 +543,67 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
             ${player ? 'Salvar' : 'Adicionar'}
           </button>
         </div>
+
+        ${
+          player
+            ? `
+              <button type="button" id="delete-player-modal-btn" class="btn btn-danger-outline" style="width:100%;">
+                Excluir Jogador
+              </button>
+            `
+            : ''
+        }
       </form>
     `,
   );
+
+  const previewEl = modalRoot.querySelector('#player-photo-preview');
+  const fileInput = modalRoot.querySelector('#player-photo-file');
+  const removePhotoBtn = modalRoot.querySelector('#remove-photo-btn');
+  const photoUrlInput = modalRoot.querySelector('#player-photo-url');
+  const nameInput = modalRoot.querySelector('#player-name-input');
+  const form = modalRoot.querySelector('#player-form');
+  const errBox = modalRoot.querySelector('#player-form-error');
+  const saveBtn = modalRoot.querySelector('#save-player-btn');
+
+  const syncPreview = () => {
+    previewEl.innerHTML = renderAvatar(
+      {
+        name: nameInput.value.trim() || player?.name || 'Jogador',
+        color: selectedColor,
+        photoUrl,
+      },
+      'avatar-xl',
+    );
+    removePhotoBtn.style.display = photoUrl ? '' : 'none';
+  };
+
+  syncPreview();
+  nameInput.addEventListener('input', syncPreview);
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    try {
+      photoUrl = await compressAvatarFile(file, 240);
+      photoUrlInput.value = '';
+      syncPreview();
+    } catch (error) {
+      onToast(error.message, true);
+    }
+  });
+
+  photoUrlInput.addEventListener('input', () => {
+    photoUrl = photoUrlInput.value.trim();
+    syncPreview();
+  });
+
+  removePhotoBtn.addEventListener('click', () => {
+    photoUrl = '';
+    fileInput.value = '';
+    photoUrlInput.value = '';
+    syncPreview();
+  });
 
   modalRoot.querySelector('#color-swatches').addEventListener('click', (event) => {
     const btn = event.target.closest('[data-color]');
@@ -512,14 +612,19 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
     modalRoot.querySelectorAll('.swatch-btn').forEach((el) => {
       el.classList.toggle('is-selected', el.dataset.color === selectedColor);
     });
+    syncPreview();
   });
 
   modalRoot.querySelector('#cancel-player-btn').addEventListener('click', close);
 
-  const form = modalRoot.querySelector('#player-form');
-  const errBox = modalRoot.querySelector('#player-form-error');
-  const saveBtn = modalRoot.querySelector('#save-player-btn');
-  const nameInput = modalRoot.querySelector('#player-name-input');
+  const deleteBtn = modalRoot.querySelector('#delete-player-modal-btn');
+  if (deleteBtn && onDeleteRequest) {
+    deleteBtn.addEventListener('click', () => {
+      close();
+      onDeleteRequest(player);
+    });
+  }
+
   nameInput.focus();
 
   form.addEventListener('submit', async (event) => {
@@ -531,6 +636,7 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
       name: nameInput.value.trim(),
       nickname: modalRoot.querySelector('#player-nick-input').value.trim(),
       color: selectedColor,
+      photoUrl,
     };
     if (player) {
       payload.active = modalRoot.querySelector('#player-active-check').checked;
@@ -541,7 +647,7 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
         ? await api.updatePlayer(player.id, payload)
         : await api.createPlayer(payload);
       onSuccess(res.state);
-      onToast(player ? 'Jogador atualizado!' : 'Jogador adicionado!');
+      onToast(player ? 'Perfil atualizado!' : 'Jogador adicionado!');
       close();
     } catch (error) {
       errBox.textContent = error.message;
@@ -554,8 +660,8 @@ export function openPlayerModal({ modalRoot, player = null, state, onSuccess, on
 export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onToast }) {
   const warningText =
     player.played > 0
-      ? `Atenção: ${player.name} participou de ${player.played} partida(s). Excluir o jogador também removerá essas partidas e recalculará a tabela.`
-      : `Tem certeza que deseja excluir ${player.name} da lista de jogadores?`;
+      ? `Atenção: ${player.name} participou de ${player.played} partida(s). Excluir o jogador também removerá essas partidas e recalculará os resultados.`
+      : `Tem certeza que deseja excluir ${player.name}?`;
 
   const { close } = createModalHost(
     modalRoot,
@@ -589,11 +695,10 @@ export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onT
 export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToast }) {
   const { close } = createModalHost(
     modalRoot,
-    'Excluir Partida',
+    'Excluir Jogo',
     `
       <p style="margin:0;color:var(--text-secondary);font-size:0.92rem;">
-        Remover o confronto <strong>${escapeHtml(match.player1Name)} ${match.score1} × ${match.score2} ${escapeHtml(match.player2Name)}</strong>?
-        A tabela será recalculada automaticamente.
+        Remover o jogo <strong>${escapeHtml(match.player1Name)} ${match.score1} × ${match.score2} ${escapeHtml(match.player2Name)}</strong>?
       </p>
       <div class="modal-actions">
         <button type="button" id="cancel-del-match" class="btn btn-secondary">Cancelar</button>
@@ -608,7 +713,7 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
     try {
       const res = await api.deleteMatch(match.id);
       onSuccess(res.state);
-      onToast('Partida excluída.');
+      onToast('Jogo excluído.');
       close();
     } catch (error) {
       onToast(error.message, true);
@@ -617,148 +722,284 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
   });
 }
 
-export function openPlayerDetailModal({
+/**
+ * Player Profile Modal showing full match history + CRUD actions.
+ */
+export function openPlayerHistoryModal({
   modalRoot,
   playerId,
   state,
-  onPlayAgainst,
+  onPlayWithPlayer,
   onEditPlayer,
+  onEditMatch,
+  onDeleteMatch,
 }) {
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return;
 
   const standing = state.standings.find((s) => s.playerId === playerId);
-  const opponents = state.players.filter((p) => p.id !== playerId);
+  const playersById = new Map(state.players.map((p) => [p.id, p]));
+  const playerMatches = state.matches.filter(
+    (m) => m.player1Id === playerId || m.player2Id === playerId,
+  );
 
-  const h2hRows = opponents
-    .map((opp) => {
-      const between = state.matches.filter(
-        (m) =>
-          (m.player1Id === playerId && m.player2Id === opp.id) ||
-          (m.player1Id === opp.id && m.player2Id === playerId),
-      );
-      let wins = 0;
-      let losses = 0;
-      for (const m of between) {
-        const myScore = m.player1Id === playerId ? m.score1 : m.score2;
-        const oppScore = m.player1Id === playerId ? m.score2 : m.score1;
-        if (myScore > oppScore) wins += 1;
-        else losses += 1;
-      }
-      return { opp, total: between.length, wins, losses };
-    })
-    .sort((a, b) => b.total - a.total || a.opp.name.localeCompare(b.opp.name, 'pt-BR'));
+  const opponentMap = new Map();
+  for (const m of playerMatches) {
+    const oppId = m.player1Id === playerId ? m.player2Id : m.player1Id;
+    const opp = playersById.get(oppId);
+    if (opp && !opponentMap.has(oppId)) {
+      opponentMap.set(oppId, opp.name);
+    }
+  }
+  const opponents = [...opponentMap.entries()].sort((a, b) =>
+    a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' }),
+  );
 
-  const recentMatches = state.matches
-    .filter((m) => m.player1Id === playerId || m.player2Id === playerId)
-    .slice(0, 5);
+  let opponentFilter = '';
 
   const { close } = createModalHost(
     modalRoot,
-    'Perfil do Jogador',
+    'Perfil e Histórico',
     `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-          ${renderAvatar(player, 'avatar-lg')}
-          <div style="min-width:0;">
-            <div style="font-size:1.05rem;font-weight:800;">${escapeHtml(player.name)}</div>
-            <div style="font-size:0.8rem;color:var(--text-muted);">
-              ${player.nickname ? `"${escapeHtml(player.nickname)}" • ` : ''}
-              ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
-            </div>
+      <div class="profile-modal-hero">
+        ${renderAvatar(player, 'avatar-xl')}
+        <div class="profile-modal-title">
+          <div class="profile-modal-name">${escapeHtml(player.name)}</div>
+          <div class="profile-modal-meta">
+            ${player.nickname ? `"${escapeHtml(player.nickname)}" • ` : ''}
+            ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
           </div>
         </div>
-        <button type="button" id="detail-edit-btn" class="btn btn-sm btn-secondary">Editar</button>
       </div>
 
       <div class="kpi-strip">
         <div class="kpi-box">
-          <span class="kpi-value tabular">${standing?.wins ?? 0}-${standing?.losses ?? 0}</span>
-          <span class="kpi-label">Vitórias-Derrotas</span>
+          <span class="kpi-value tabular">${standing?.winRate ?? 0}%</span>
+          <span class="kpi-label">Vitórias</span>
+        </div>
+        <div class="kpi-box">
+          <span class="kpi-value tabular">${standing?.wins ?? 0}V - ${standing?.losses ?? 0}D</span>
+          <span class="kpi-label">${standing?.played ?? 0} jogo${(standing?.played ?? 0) === 1 ? '' : 's'}</span>
         </div>
         <div class="kpi-box">
           <span class="kpi-value tabular">${standing ? formatDiff(standing.pointDiff) : 0}</span>
           <span class="kpi-label">Saldo (${standing?.pointsFor ?? 0}:${standing?.pointsAgainst ?? 0})</span>
         </div>
-        <div class="kpi-box">
-          <span class="kpi-value tabular">${standing?.winRate ?? 0}%</span>
-          <span class="kpi-label">Aproveitamento</span>
-        </div>
       </div>
 
-      <div>
-        <h3 class="card-title" style="margin-bottom:8px;">Confronto Direto</h3>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          ${h2hRows
-            .map(
-              (row) => `
-                <div class="pending-item" style="padding:8px 10px;">
-                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                    ${renderAvatar(row.opp, 'avatar-sm')}
-                    <div style="min-width:0;">
-                      <div style="font-weight:700;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                        ${escapeHtml(row.opp.name)}
-                      </div>
-                      <div style="font-size:0.74rem;color:var(--text-muted);" class="tabular">
-                        ${row.total === 0 ? 'Ainda não jogaram' : `${row.wins}V - ${row.losses}D (${row.total} jogo${row.total > 1 ? 's' : ''})`}
-                      </div>
-                    </div>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-accent" data-challenge="${row.opp.id}">
-                    Jogar
-                  </button>
-                </div>
-              `,
-            )
-            .join('')}
-        </div>
+      <div class="modal-actions">
+        <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
+        <button type="button" id="profile-edit-btn" class="btn btn-secondary">Editar / Foto</button>
       </div>
 
-      ${
-        recentMatches.length > 0
-          ? `
-            <div>
-              <h3 class="card-title" style="margin-bottom:8px;">Últimas Partidas</h3>
-              <div style="display:flex;flex-direction:column;gap:6px;">
-                ${recentMatches
-                  .map((m) => {
-                    const isP1 = m.player1Id === playerId;
-                    const myScore = isP1 ? m.score1 : m.score2;
-                    const oppScore = isP1 ? m.score2 : m.score1;
-                    const oppName = isP1 ? m.player2Name : m.player1Name;
-                    const won = myScore > oppScore;
-                    return `
-                      <div class="pending-item" style="padding:8px 10px;">
-                        <div>
-                          <div style="font-size:0.84rem;font-weight:700;">
-                            <span class="${won ? 'diff-pos' : 'diff-neg'}">${won ? 'Vitória' : 'Derrota'}</span>
-                            vs ${escapeHtml(oppName)}
-                          </div>
-                          <div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(formatDateTime(m.playedAt))}</div>
-                        </div>
-                        <span class="pts-pill tabular">${myScore} × ${oppScore}</span>
-                      </div>
-                    `;
-                  })
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 class="card-title">Histórico de Jogos (${playerMatches.length})</h3>
+        ${
+          opponents.length >= 2
+            ? `
+              <select id="history-opp-filter" class="select" style="width:auto;min-height:36px;padding:4px 10px;font-size:0.82rem;">
+                <option value="">Todos adversários</option>
+                ${opponents
+                  .map(([id, name]) => `<option value="${id}">${escapeHtml(getShortName(name))}</option>`)
                   .join('')}
-              </div>
-            </div>
-          `
-          : ''
-      }
+              </select>
+            `
+            : ''
+        }
+      </div>
+
+      <div id="player-history-list" class="history-list"></div>
     `,
   );
 
-  modalRoot.querySelector('#detail-edit-btn').addEventListener('click', () => {
+  const historyListEl = modalRoot.querySelector('#player-history-list');
+
+  const renderMatchesList = () => {
+    const filterId = Number(opponentFilter);
+    const filtered = filterId
+      ? playerMatches.filter(
+          (m) => m.player1Id === filterId || m.player2Id === filterId,
+        )
+      : playerMatches;
+
+    if (filtered.length === 0) {
+      historyListEl.innerHTML = `
+        <div class="empty-state" style="padding:20px 12px;">
+          <strong>Nenhum jogo registrado ainda</strong>
+          Toque em "+ Novo Jogo" acima para lançar a primeira partida.
+        </div>
+      `;
+      return;
+    }
+
+    historyListEl.innerHTML = filtered
+      .map((m) => {
+        const isP1 = m.player1Id === playerId;
+        const myScore = isP1 ? m.score1 : m.score2;
+        const oppScore = isP1 ? m.score2 : m.score1;
+        const oppId = isP1 ? m.player2Id : m.player1Id;
+        const opp = playersById.get(oppId) || {
+          name: isP1 ? m.player2Name : m.player1Name,
+          color: isP1 ? m.player2Color : m.player1Color,
+          photoUrl: isP1 ? m.player2PhotoUrl : m.player1PhotoUrl,
+        };
+        const won = myScore > oppScore;
+
+        return `
+          <div class="history-match-row">
+            <div class="history-match-left">
+              ${renderAvatar(opp, 'avatar-sm')}
+              <div class="history-match-info">
+                <div class="history-match-opp">vs ${escapeHtml(opp.name)}</div>
+                <div class="history-match-sub">
+                  <span class="${won ? 'diff-pos' : 'diff-neg'}">${won ? `Vitória (+${state.settings.pointsPerWin} pts)` : 'Derrota'}</span>
+                  • ${escapeHtml(formatDateTime(m.playedAt))}
+                  ${m.notes ? `• ${escapeHtml(m.notes)}` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div class="history-match-right">
+              <span class="history-score-pill ${won ? 'is-win' : 'is-loss'} tabular">
+                ${myScore} × ${oppScore}
+              </span>
+              <div class="history-row-actions">
+                <button
+                  type="button"
+                  class="icon-btn-tiny"
+                  data-edit-match="${m.id}"
+                  aria-label="Editar partida"
+                  title="Editar placar"
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn-tiny is-danger"
+                  data-delete-match="${m.id}"
+                  aria-label="Excluir partida"
+                  title="Excluir partida"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    historyListEl.querySelectorAll('[data-edit-match]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const match = state.matches.find((m) => m.id === Number(btn.dataset.editMatch));
+        if (match) {
+          close();
+          onEditMatch(match);
+        }
+      });
+    });
+
+    historyListEl.querySelectorAll('[data-delete-match]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const match = state.matches.find((m) => m.id === Number(btn.dataset.deleteMatch));
+        if (match) {
+          close();
+          onDeleteMatch(match);
+        }
+      });
+    });
+  };
+
+  renderMatchesList();
+
+  const filterSelect = modalRoot.querySelector('#history-opp-filter');
+  if (filterSelect) {
+    filterSelect.addEventListener('change', () => {
+      opponentFilter = filterSelect.value;
+      renderMatchesList();
+    });
+  }
+
+  modalRoot.querySelector('#profile-new-match-btn').addEventListener('click', () => {
+    close();
+    onPlayWithPlayer(playerId);
+  });
+
+  modalRoot.querySelector('#profile-edit-btn').addEventListener('click', () => {
     close();
     onEditPlayer(player);
   });
+}
 
-  modalRoot.querySelectorAll('[data-challenge]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const oppId = Number(btn.dataset.challenge);
+export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory }) {
+  const { standings, matches, settings } = state;
+  const hasMatches = matches.length > 0;
+
+  const rowsHtml = standings
+    .map((row) => {
+      const diffClass =
+        row.pointDiff > 0 ? 'diff-pos' : row.pointDiff < 0 ? 'diff-neg' : 'diff-zero';
+      const posClass = row.rank <= 3 && hasMatches ? `pos-${row.rank}` : '';
+      return `
+        <tr class="standings-row" data-player-detail="${row.playerId}">
+          <td class="col-rank">
+            <span class="rank-badge ${posClass} tabular">${row.rank}</span>
+          </td>
+          <td class="col-player">
+            <div class="player-cell">
+              ${renderAvatar(row, 'avatar-sm')}
+              <span class="player-cell-name">${escapeHtml(row.name)}</span>
+            </div>
+          </td>
+          <td class="tabular">${row.played}</td>
+          <td class="tabular">${row.wins}</td>
+          <td class="tabular">${row.losses}</td>
+          <td class="tabular ${diffClass}">${formatDiff(row.pointDiff)}</td>
+          <td class="tabular">${row.winRate}%</td>
+          <td class="col-pts">
+            <span class="pts-pill tabular">${row.championshipPoints}</span>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const { close } = createModalHost(
+    modalRoot,
+    'Tabela do Campeonato',
+    `
+      <div class="table-wrap" style="margin:0 -16px;">
+        <table class="standings-table">
+          <thead>
+            <tr>
+              <th class="col-rank">#</th>
+              <th class="col-player">Jogador</th>
+              <th title="Jogos">J</th>
+              <th title="Vitórias">V</th>
+              <th title="Derrotas">D</th>
+              <th title="Saldo de Pontos">SP</th>
+              <th title="Porcentagem de Vitórias">%</th>
+              <th class="col-pts" title="Pontos">PTS</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+      <div class="tiebreak-card" style="padding:4px 0 0;">
+        <strong>Regras:</strong> 1 set até <strong>${settings.pointsToWin} pts</strong> (${settings.winByTwo ? 'vai a 2' : 'direto'}) • Vitória = <strong>${settings.pointsPerWin} pts</strong>.
+        <br>
+        <strong>Desempate:</strong> Pontos • Vitórias • Confronto Direto • Saldo de Pontos • Pontos Pró.
+      </div>
+    `,
+  );
+
+  modalRoot.querySelectorAll('[data-player-detail]').forEach((rowEl) => {
+    rowEl.addEventListener('click', () => {
+      const id = Number(rowEl.dataset.playerDetail);
       close();
-      onPlayAgainst(playerId, oppId);
+      onOpenPlayerHistory(id);
     });
   });
 }

@@ -1,16 +1,15 @@
 import { api } from './api.js';
-import { escapeHtml } from './format.js';
-import { renderMatchesView } from './components/matchesView.js';
 import {
   openConfirmDeleteMatchModal,
   openConfirmDeletePlayerModal,
   openMatchModal,
-  openPlayerDetailModal,
+  openPlayerHistoryModal,
   openPlayerModal,
   openSettingsModal,
+  openStandingsModal,
 } from './components/modals.js';
-import { renderPlayersView } from './components/playersView.js';
-import { renderStandingsView } from './components/standingsView.js';
+import { renderProfilesView } from './components/profilesView.js';
+import { escapeHtml } from './format.js';
 
 const mainContent = document.getElementById('main-content');
 const modalRoot = document.getElementById('modal-root');
@@ -19,15 +18,6 @@ const headerTitle = document.getElementById('header-title');
 const rulesBadgeBtn = document.getElementById('rules-badge-btn');
 
 let appState = null;
-const uiState = {
-  activeTab: 'standings',
-  matchesSubtab: 'history',
-  historyFilterPlayer1: '',
-  historyFilterPlayer2: '',
-  h2hPlayerA: '',
-  h2hPlayerB: '',
-  playerSearch: '',
-};
 
 function showToast(message, isError = false) {
   const el = document.createElement('div');
@@ -39,18 +29,13 @@ function showToast(message, isError = false) {
   }, 3000);
 }
 
-function updateHeaderAndNav() {
-  if (appState) {
-    const { settings } = appState;
-    headerTitle.textContent = settings.championshipName;
-    rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • Vitória = ${settings.pointsPerWin} pts${
-      settings.winByTwo ? ' • Vai a 2' : ''
-    }`;
-  }
-
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.tab === uiState.activeTab);
-  });
+function updateHeader() {
+  if (!appState) return;
+  const { settings } = appState;
+  headerTitle.textContent = settings.championshipName;
+  rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • Vitória = ${settings.pointsPerWin} pts${
+    settings.winByTwo ? ' • Vai a 2' : ''
+  }`;
 }
 
 function applyNewState(nextState) {
@@ -58,122 +43,91 @@ function applyNewState(nextState) {
   renderApp();
 }
 
-function handleOpenMatchModal(options = {}) {
+function handleOpenMatchModal(options = {}, returnToPlayerId = null) {
   if (!appState) return;
   openMatchModal({
     modalRoot,
     state: appState,
     options,
-    onSuccess: applyNewState,
+    onSuccess: (nextState) => {
+      applyNewState(nextState);
+      if (returnToPlayerId) {
+        handleOpenPlayerHistory(returnToPlayerId);
+      }
+    },
     onToast: showToast,
   });
 }
 
-function handleOpenPlayerDetail(playerId) {
+function handleOpenPlayerModal(player = null, returnToPlayerId = null) {
   if (!appState) return;
-  openPlayerDetailModal({
+  openPlayerModal({
+    modalRoot,
+    player,
+    state: appState,
+    onSuccess: (nextState) => {
+      applyNewState(nextState);
+      if (returnToPlayerId && nextState.players.some((p) => p.id === returnToPlayerId)) {
+        handleOpenPlayerHistory(returnToPlayerId);
+      }
+    },
+    onDeleteRequest: (targetPlayer) =>
+      openConfirmDeletePlayerModal({
+        modalRoot,
+        player: targetPlayer,
+        onSuccess: applyNewState,
+        onToast: showToast,
+      }),
+    onToast: showToast,
+  });
+}
+
+function handleOpenPlayerHistory(playerId) {
+  if (!appState) return;
+  openPlayerHistoryModal({
     modalRoot,
     playerId,
     state: appState,
-    onPlayAgainst: (p1Id, p2Id) => handleOpenMatchModal({ player1Id: p1Id, player2Id: p2Id }),
-    onEditPlayer: (player) =>
-      openPlayerModal({
+    onPlayWithPlayer: (p1Id) => handleOpenMatchModal({ player1Id: p1Id }, playerId),
+    onEditPlayer: (player) => handleOpenPlayerModal(player, playerId),
+    onEditMatch: (match) => handleOpenMatchModal({ match }, playerId),
+    onDeleteMatch: (match) =>
+      openConfirmDeleteMatchModal({
         modalRoot,
-        player,
-        state: appState,
-        onSuccess: applyNewState,
+        match,
+        onSuccess: (nextState) => {
+          applyNewState(nextState);
+          handleOpenPlayerHistory(playerId);
+        },
         onToast: showToast,
       }),
   });
 }
 
 function renderApp() {
-  updateHeaderAndNav();
+  updateHeader();
   if (!appState) return;
 
-  if (uiState.activeTab === 'standings') {
-    renderStandingsView({
-      container: mainContent,
-      state: appState,
-      onOpenPlayerDetail: handleOpenPlayerDetail,
-      onOpenMatchModal: handleOpenMatchModal,
-    });
-  } else if (uiState.activeTab === 'matches') {
-    renderMatchesView({
-      container: mainContent,
-      state: appState,
-      uiState,
-      onSubtabChange: (subtab) => {
-        uiState.matchesSubtab = subtab;
-        renderApp();
-      },
-      onFilterChange: (patch) => {
-        Object.assign(uiState, patch);
-        renderApp();
-      },
-      onOpenMatchModal: handleOpenMatchModal,
-      onOpenDeleteMatch: (match) =>
-        openConfirmDeleteMatchModal({
-          modalRoot,
-          match,
-          onSuccess: applyNewState,
-          onToast: showToast,
-        }),
-    });
-  } else {
-    renderPlayersView({
-      container: mainContent,
-      state: appState,
-      uiState,
-      onSearchChange: (value) => {
-        uiState.playerSearch = value;
-      },
-      onQuickAddPlayer: async (name) => {
-        try {
-          const res = await api.createPlayer({ name });
-          applyNewState(res.state);
-          showToast(`${res.player.name} adicionado!`);
-        } catch (error) {
-          showToast(error.message, true);
-        }
-      },
-      onOpenNewPlayer: () =>
-        openPlayerModal({
-          modalRoot,
-          state: appState,
-          onSuccess: applyNewState,
-          onToast: showToast,
-        }),
-      onOpenEditPlayer: (player) =>
-        openPlayerModal({
-          modalRoot,
-          player,
-          state: appState,
-          onSuccess: applyNewState,
-          onToast: showToast,
-        }),
-      onOpenDeletePlayer: (player) =>
-        openConfirmDeletePlayerModal({
-          modalRoot,
-          player,
-          onSuccess: applyNewState,
-          onToast: showToast,
-        }),
-      onOpenPlayerDetail: handleOpenPlayerDetail,
-    });
-  }
-}
-
-document.querySelectorAll('[data-tab]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    uiState.activeTab = btn.dataset.tab;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    renderApp();
+  renderProfilesView({
+    container: mainContent,
+    state: appState,
+    onOpenPlayerHistory: handleOpenPlayerHistory,
+    onOpenNewPlayer: () => handleOpenPlayerModal(null),
+    onOpenMatchModal: (opts) => handleOpenMatchModal(opts),
   });
-});
+}
 
 document.getElementById('mobile-fab-match').addEventListener('click', () => handleOpenMatchModal());
 document.getElementById('desktop-new-match-btn').addEventListener('click', () => handleOpenMatchModal());
+
+document.getElementById('open-standings-btn').addEventListener('click', () => {
+  if (!appState) return;
+  openStandingsModal({
+    modalRoot,
+    state: appState,
+    onOpenPlayerHistory: handleOpenPlayerHistory,
+  });
+});
 
 const openSettings = () => {
   if (!appState) return;

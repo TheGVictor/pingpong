@@ -2,6 +2,7 @@ import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
   normalizeName,
+  sanitizePhotoUrl,
   toNameKey,
   validateMatchInput,
   validateSettings,
@@ -14,6 +15,7 @@ function mapPlayerRow(row) {
     name: row.name,
     nickname: row.nickname || '',
     color: row.color,
+    photoUrl: row.photo_url || '',
     active: Boolean(row.active),
     createdAt: row.created_at,
   };
@@ -129,22 +131,26 @@ export function createSupabaseStore({ url, key }) {
 
   async function listPlayers() {
     const rows = await restRequest(
-      '/players?select=id,name,nickname,color,active,created_at&order=id.asc',
+      '/players?select=id,name,nickname,color,photo_url,active,created_at&order=id.asc',
     );
     return (rows || []).map(mapPlayerRow);
   }
 
   async function getPlayerById(id) {
     const rows = await restRequest(
-      `/players?id=eq.${Number(id)}&select=id,name,nickname,color,active,created_at&limit=1`,
+      `/players?id=eq.${Number(id)}&select=id,name,nickname,color,photo_url,active,created_at&limit=1`,
     );
     return rows && rows.length > 0 ? mapPlayerRow(rows[0]) : null;
   }
 
-  async function createPlayer({ name, nickname = '', color }) {
+  async function createPlayer({ name, nickname = '', color, photoUrl = '' }) {
     const cleanName = normalizeName(name);
     if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
       return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+    const checkedPhoto = sanitizePhotoUrl(photoUrl);
+    if (!checkedPhoto.valid) {
+      return { error: checkedPhoto.message, status: 400 };
     }
     const cleanNickname = normalizeName(nickname).slice(0, 30);
 
@@ -166,6 +172,7 @@ export function createSupabaseStore({ url, key }) {
           name: cleanName,
           nickname: cleanNickname,
           color: chosenColor,
+          photo_url: checkedPhoto.photoUrl,
           active: true,
         },
       });
@@ -187,6 +194,15 @@ export function createSupabaseStore({ url, key }) {
     const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
     if (!nextName || nextName.length < 2 || nextName.length > 50) {
       return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+
+    let nextPhotoUrl = player.photoUrl || '';
+    if (patch.photoUrl !== undefined) {
+      const checkedPhoto = sanitizePhotoUrl(patch.photoUrl);
+      if (!checkedPhoto.valid) {
+        return { error: checkedPhoto.message, status: 400 };
+      }
+      nextPhotoUrl = checkedPhoto.photoUrl;
     }
 
     const existing = await listPlayers();
@@ -211,6 +227,7 @@ export function createSupabaseStore({ url, key }) {
           name: nextName,
           nickname: nextNickname,
           color: nextColor,
+          photo_url: nextPhotoUrl,
           active: nextActive,
         },
       });
@@ -396,12 +413,14 @@ export function createSupabaseStore({ url, key }) {
         ? p.color
         : AVATAR_COLORS[playersToInsert.length % AVATAR_COLORS.length];
 
+      const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
       playersToInsert.push({
         oldId: Number.isInteger(oldId) && oldId > 0 ? oldId : idx + 1,
         row: {
           name: cleanName,
           nickname: normalizeName(p.nickname || '').slice(0, 30),
           color,
+          photo_url: checkedPhoto.valid ? checkedPhoto.photoUrl : '',
           active: p.active !== false,
           created_at: p.createdAt || new Date().toISOString(),
         },

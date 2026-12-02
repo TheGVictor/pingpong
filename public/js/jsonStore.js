@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
   normalizeName,
+  sanitizePhotoUrl,
   toNameKey,
   validateMatchInput,
   validateSettings,
@@ -15,6 +16,7 @@ function createSeedDocument() {
     name: p.name,
     nickname: '',
     color: p.color,
+    photoUrl: '',
     active: true,
     createdAt: now,
   }));
@@ -85,11 +87,15 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return doc.players.find((p) => p.id === Number(id)) || null;
     },
 
-    async createPlayer({ name, nickname = '', color }) {
+    async createPlayer({ name, nickname = '', color, photoUrl = '' }) {
       const doc = await ensureDoc();
       const cleanName = normalizeName(name);
       if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
         return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+      }
+      const checkedPhoto = sanitizePhotoUrl(photoUrl);
+      if (!checkedPhoto.valid) {
+        return { error: checkedPhoto.message, status: 400 };
       }
       const cleanNickname = normalizeName(nickname).slice(0, 30);
       const targetKey = toNameKey(cleanName);
@@ -106,6 +112,7 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         name: cleanName,
         nickname: cleanNickname,
         color: chosenColor,
+        photoUrl: checkedPhoto.photoUrl,
         active: true,
         createdAt: new Date().toISOString(),
       };
@@ -124,6 +131,14 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
       if (!nextName || nextName.length < 2 || nextName.length > 50) {
         return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+      }
+
+      if (patch.photoUrl !== undefined) {
+        const checkedPhoto = sanitizePhotoUrl(patch.photoUrl);
+        if (!checkedPhoto.valid) {
+          return { error: checkedPhoto.message, status: 400 };
+        }
+        player.photoUrl = checkedPhoto.photoUrl;
       }
 
       const targetKey = toNameKey(nextName);
@@ -293,16 +308,20 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       }
 
       const cleanPlayers = snapshot.players
-        .map((p, idx) => ({
-          id: Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
-          name: normalizeName(p.name),
-          nickname: normalizeName(p.nickname || '').slice(0, 30),
-          color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
-            ? p.color
-            : AVATAR_COLORS[idx % AVATAR_COLORS.length],
-          active: p.active !== false,
-          createdAt: p.createdAt || new Date().toISOString(),
-        }))
+        .map((p, idx) => {
+          const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
+          return {
+            id: Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
+            name: normalizeName(p.name),
+            nickname: normalizeName(p.nickname || '').slice(0, 30),
+            color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
+              ? p.color
+              : AVATAR_COLORS[idx % AVATAR_COLORS.length],
+            photoUrl: checkedPhoto.valid ? checkedPhoto.photoUrl : '',
+            active: p.active !== false,
+            createdAt: p.createdAt || new Date().toISOString(),
+          };
+        })
         .filter((p) => p.name.length >= 2);
 
       const playerIds = new Set(cleanPlayers.map((p) => p.id));

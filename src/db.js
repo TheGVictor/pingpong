@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
   normalizeName,
+  sanitizePhotoUrl,
   toNameKey,
   validateMatchInput,
   validateSettings,
@@ -20,6 +21,7 @@ function mapPlayerRow(row) {
     name: row.name,
     nickname: row.nickname || '',
     color: row.color,
+    photoUrl: row.photo_url || '',
     active: Boolean(row.active),
     createdAt: row.created_at,
   };
@@ -60,6 +62,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       name TEXT NOT NULL,
       nickname TEXT NOT NULL DEFAULT '',
       color TEXT NOT NULL DEFAULT '#0f4c81',
+      photo_url TEXT NOT NULL DEFAULT '',
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
@@ -84,6 +87,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       value TEXT NOT NULL
     );
   `);
+
+  const playerCols = db.prepare('PRAGMA table_info(players)').all();
+  if (!playerCols.some((c) => c.name === 'photo_url')) {
+    db.exec("ALTER TABLE players ADD COLUMN photo_url TEXT NOT NULL DEFAULT ''");
+  }
 
   function getSetting(key) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -151,22 +159,30 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
   function listPlayers() {
     const rows = db
-      .prepare('SELECT id, name, nickname, color, active, created_at FROM players ORDER BY id ASC')
+      .prepare(
+        'SELECT id, name, nickname, color, photo_url, active, created_at FROM players ORDER BY id ASC',
+      )
       .all();
     return rows.map(mapPlayerRow);
   }
 
   function getPlayerById(id) {
     const row = db
-      .prepare('SELECT id, name, nickname, color, active, created_at FROM players WHERE id = ?')
+      .prepare(
+        'SELECT id, name, nickname, color, photo_url, active, created_at FROM players WHERE id = ?',
+      )
       .get(Number(id));
     return mapPlayerRow(row);
   }
 
-  function createPlayer({ name, nickname = '', color }) {
+  function createPlayer({ name, nickname = '', color, photoUrl = '' }) {
     const cleanName = normalizeName(name);
     if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
       return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+    const checkedPhoto = sanitizePhotoUrl(photoUrl);
+    if (!checkedPhoto.valid) {
+      return { error: checkedPhoto.message, status: 400 };
     }
     const cleanNickname = normalizeName(nickname).slice(0, 30);
 
@@ -182,8 +198,10 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
     const now = new Date().toISOString();
     const info = db
-      .prepare('INSERT INTO players (name, nickname, color, active, created_at) VALUES (?, ?, ?, 1, ?)')
-      .run(cleanName, cleanNickname, chosenColor, now);
+      .prepare(
+        'INSERT INTO players (name, nickname, color, photo_url, active, created_at) VALUES (?, ?, ?, ?, 1, ?)',
+      )
+      .run(cleanName, cleanNickname, chosenColor, checkedPhoto.photoUrl, now);
 
     return { player: getPlayerById(info.lastInsertRowid) };
   }
@@ -197,6 +215,15 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
     if (!nextName || nextName.length < 2 || nextName.length > 50) {
       return { error: 'O nome do jogador deve ter entre 2 e 50 caracteres.', status: 400 };
+    }
+
+    let nextPhotoUrl = player.photoUrl || '';
+    if (patch.photoUrl !== undefined) {
+      const checkedPhoto = sanitizePhotoUrl(patch.photoUrl);
+      if (!checkedPhoto.valid) {
+        return { error: checkedPhoto.message, status: 400 };
+      }
+      nextPhotoUrl = checkedPhoto.photoUrl;
     }
 
     const existing = listPlayers();
@@ -213,13 +240,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         : player.color;
     const nextActive = patch.active !== undefined ? (patch.active ? 1 : 0) : player.active ? 1 : 0;
 
-    db.prepare('UPDATE players SET name = ?, nickname = ?, color = ?, active = ? WHERE id = ?').run(
-      nextName,
-      nextNickname,
-      nextColor,
-      nextActive,
-      player.id,
-    );
+    db.prepare(
+      'UPDATE players SET name = ?, nickname = ?, color = ?, photo_url = ?, active = ? WHERE id = ?',
+    ).run(nextName, nextNickname, nextColor, nextPhotoUrl, nextActive, player.id);
 
     return { player: getPlayerById(player.id) };
   }
@@ -379,7 +402,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     }
 
     const insertPlayer = db.prepare(
-      'INSERT INTO players (id, name, nickname, color, active, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO players (id, name, nickname, color, photo_url, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     );
     const insertMatch = db.prepare(
       'INSERT INTO matches (id, player1_id, player2_id, score1, score2, notes, played_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -401,11 +424,13 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         const color = /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
           ? p.color
           : AVATAR_COLORS[idx % AVATAR_COLORS.length];
+        const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
         insertPlayer.run(
           pid,
           cleanName,
           normalizeName(p.nickname || '').slice(0, 30),
           color,
+          checkedPhoto.valid ? checkedPhoto.photoUrl : '',
           p.active === false ? 0 : 1,
           p.createdAt || new Date().toISOString(),
         );

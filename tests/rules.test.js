@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   computeHeadToHead,
   computeStandings,
+  sanitizePhotoUrl,
   validateMatchInput,
 } from '../src/rules.js';
 import { evaluateMatchPreview } from '../public/js/format.js';
@@ -162,4 +163,12 @@ test('client evaluateMatchPreview matches server validation for 7-point and win-
     }).valid,
     true,
   );
+});
+
+test('sanitizePhotoUrl allows safe http(s) and raster data URLs and rejects unsafe schemes', () => {
+  assert.equal(sanitizePhotoUrl('').valid, true);
+  assert.equal(sanitizePhotoUrl('https://example.com/avatar.jpg').valid, true);
+  assert.equal(sanitizePhotoUrl('data:image/webp;base64,UklGRh4AAABXRUJQVlA4').valid, true);
+  assert.equal(sanitizePhotoUrl('javascript:alert(1)').valid, false);
+  assert.equal(sanitizePhotoUrl('data:image/svg+xml;base64,PHN2Zz4=').valid, false);
 });

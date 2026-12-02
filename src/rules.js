@@ -6,6 +6,7 @@ export {
   computeHeadToHead,
   computeStandings,
   normalizeName,
+  sanitizePhotoUrl,
   toNameKey,
   validateMatchInput,
   validateSettings,

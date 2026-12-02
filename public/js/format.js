@@ -1,4 +1,9 @@
-import { AVATAR_COLORS, DEFAULT_SETTINGS, validateMatchInput } from './domain.js';
+import {
+  AVATAR_COLORS,
+  DEFAULT_SETTINGS,
+  sanitizePhotoUrl,
+  validateMatchInput,
+} from './domain.js';
 
 export { AVATAR_COLORS };
 
@@ -53,7 +58,59 @@ export function formatDiff(diff) {
 export function renderAvatar(player, sizeClass = '') {
   const color = /^#[0-9a-fA-F]{6}$/.test(player?.color || '') ? player.color : '#0f4c81';
   const initials = getInitials(player?.name);
+  const checked = sanitizePhotoUrl(player?.photoUrl || '');
+
+  if (checked.valid && checked.photoUrl) {
+    return `
+      <span class="avatar avatar-has-photo ${sizeClass}" style="background:${color}">
+        <img
+          class="avatar-img"
+          src="${escapeHtml(checked.photoUrl)}"
+          alt="${escapeHtml(player?.name || 'Foto')}"
+          loading="lazy"
+        />
+      </span>
+    `;
+  }
+
   return `<span class="avatar ${sizeClass}" style="background:${color}">${escapeHtml(initials)}</span>`;
+}
+
+/**
+ * Resize and center-crop an image File to a square 240x240 JPEG/WebP data URL.
+ */
+export function compressAvatarFile(file, size = 240) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('Selecione um arquivo de imagem válido.'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Formato de imagem não suportado.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        let dataUrl = canvas.toDataURL('image/webp', 0.82);
+        if (!dataUrl.startsWith('data:image/webp')) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 /**

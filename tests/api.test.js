@@ -76,12 +76,17 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
       `/api/players/${createdPlayer.body.player.id}`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ name: 'Lucas Editado', active: false }),
+        body: JSON.stringify({
+          name: 'Lucas Editado',
+          active: false,
+          photoUrl: 'https://example.com/lucas.jpg',
+        }),
       },
     );
     assert.equal(updatedPlayer.status, 200);
     assert.equal(updatedPlayer.body.player.name, 'Lucas Editado');
     assert.equal(updatedPlayer.body.player.active, false);
+    assert.equal(updatedPlayer.body.player.photoUrl, 'https://example.com/lucas.jpg');
 
     const deletedPlayer = await apiFetch(
       ctx.baseUrl,

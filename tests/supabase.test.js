@@ -43,6 +43,7 @@ function createMockPostgrestServer() {
       name: p.name,
       nickname: '',
       color: p.color,
+      photo_url: '',
       active: true,
       created_at: '2026-12-02T16:40:00Z',
     })),
@@ -105,6 +106,7 @@ function createMockPostgrestServer() {
             name: item.name,
             nickname: item.nickname ?? '',
             color: item.color ?? '#0f4c81',
+            photo_url: item.photo_url ?? '',
             active: item.active !== false,
             created_at: item.created_at ?? new Date().toISOString(),
           };
@@ -221,21 +223,25 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
     assert.equal(initial.storageMode, 'supabase');
     assert.equal(initial.players.length, 7);
 
-    // 2. Create and edit player
+    // 2. Create player with photoUrl and verify winRate + photoUrl persistence
     const createPlayerRes = createMockResponse();
     await vercelHandler(
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=players',
-        body: { name: 'Convidado Supabase' },
+        body: {
+          name: 'Convidado Supabase',
+          photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        },
       }),
       createPlayerRes,
     );
     assert.equal(createPlayerRes.status, 201);
     const createdPlayer = createPlayerRes.json().player;
     assert.equal(createdPlayer.name, 'Convidado Supabase');
+    assert.equal(createdPlayer.photoUrl, 'data:image/png;base64,iVBORw0KGgo=');
 
-    // 3. Create match (Gabriel 7 x 3 Harlen -> Gabriel 3 pts)
+    // 3. Create match (Gabriel 7 x 3 Harlen -> Gabriel 3 pts, 100% winRate)
     const [gabriel, harlen] = initial.players;
     const matchRes = createMockResponse();
     await vercelHandler(
@@ -249,6 +255,9 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
     assert.equal(matchRes.status, 201);
     assert.equal(matchRes.json().state.standings[0].championshipPoints, 3);
     assert.equal(matchRes.json().state.standings[0].name, 'Gabriel Sancinetti');
+    assert.equal(matchRes.json().state.standings[0].winRate, 100);
+    const gabrielUpdated = matchRes.json().state.players.find((p) => p.id === gabriel.id);
+    assert.equal(gabrielUpdated.winRate, 100);
 
     // 4. Delete player cascades matches cleanly
     const delPlayerRes = createMockResponse();
