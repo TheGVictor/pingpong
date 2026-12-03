@@ -11,7 +11,7 @@ import {
   renderAvatar,
 } from '../format.js';
 import { createModalHost } from './modalHost.js';
-import { openPhotoCropModal } from './photoCropper.js';
+import { openPhotoCropModal, openPhotoViewerModal } from './photoCropper.js';
 
 function toLocalDateTimeValue(iso) {
   const date = iso ? new Date(iso) : new Date();
@@ -770,13 +770,13 @@ export function openPlayerHistoryModal({
 
   const avatarTriggerHtml = player.photoUrl
     ? `
-      <button type="button" id="history-avatar-toggle-btn" class="avatar-edit-trigger" title="Alterar ou redimensionar foto">
+      <button type="button" id="history-avatar-toggle-btn" class="avatar-edit-trigger" title="Ampliar, trocar ou dimensionar foto">
         ${renderAvatar(player, 'avatar-xl')}
         <span class="avatar-cam-badge" aria-hidden="true">📷</span>
       </button>
     `
     : `
-      <label for="history-avatar-file" class="avatar-edit-trigger" title="Adicionar e redimensionar foto">
+      <label for="history-avatar-file" class="avatar-edit-trigger" title="Adicionar e dimensionar foto">
         ${renderAvatar(player, 'avatar-xl')}
         <span class="avatar-cam-badge" aria-hidden="true">📷</span>
       </label>
@@ -795,20 +795,12 @@ export function openPlayerHistoryModal({
             ${player.nickname ? `"${escapeHtml(player.nickname)}" • ` : ''}
             ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
           </div>
-          <div class="history-avatar-hint">Toque na foto para editar e dimensionar</div>
+          <div class="history-avatar-hint">${
+            player.photoUrl
+              ? 'Toque na foto para ampliar ou editar'
+              : 'Toque na bolinha para adicionar foto'
+          }</div>
         </div>
-      </div>
-
-      <div id="history-photo-actions" class="history-photo-actions" hidden>
-        <label for="history-avatar-file" class="btn btn-sm btn-secondary">Trocar foto</label>
-        ${
-          player.photoUrl
-            ? `
-              <button type="button" id="history-resize-photo-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
-              <button type="button" id="history-remove-photo-btn" class="btn btn-sm btn-danger-outline">Remover</button>
-            `
-            : ''
-        }
       </div>
 
       <div class="kpi-strip">
@@ -972,14 +964,7 @@ export function openPlayerHistoryModal({
   }
 
   const historyAvatarFile = modalRoot.querySelector('#history-avatar-file');
-  const historyPhotoActions = modalRoot.querySelector('#history-photo-actions');
   const historyAvatarToggle = modalRoot.querySelector('#history-avatar-toggle-btn');
-
-  if (historyAvatarToggle && historyPhotoActions) {
-    historyAvatarToggle.addEventListener('click', () => {
-      historyPhotoActions.hidden = !historyPhotoActions.hidden;
-    });
-  }
 
   const saveCroppedPlayerPhoto = async (nextPhotoUrl) => {
     try {
@@ -990,6 +975,18 @@ export function openPlayerHistoryModal({
       onToast?.(error.message, true);
     }
   };
+
+  if (historyAvatarToggle) {
+    historyAvatarToggle.addEventListener('click', () => {
+      openPhotoViewerModal({
+        modalRoot: cropModalRoot || modalRoot,
+        player,
+        subtitle: standing ? `${standing.rank}º lugar • ${standing.winRate}% vitórias` : '',
+        onSavePhoto: saveCroppedPlayerPhoto,
+        onToast,
+      });
+    });
+  }
 
   if (historyAvatarFile) {
     historyAvatarFile.addEventListener('change', () => {
@@ -1003,23 +1000,6 @@ export function openPlayerHistoryModal({
         onConfirm: saveCroppedPlayerPhoto,
       });
     });
-  }
-
-  const historyResizeBtn = modalRoot.querySelector('#history-resize-photo-btn');
-  if (historyResizeBtn && player.photoUrl) {
-    historyResizeBtn.addEventListener('click', () => {
-      openPhotoCropModal({
-        modalRoot: cropModalRoot || modalRoot,
-        source: player.photoUrl,
-        onToast,
-        onConfirm: saveCroppedPlayerPhoto,
-      });
-    });
-  }
-
-  const historyRemoveBtn = modalRoot.querySelector('#history-remove-photo-btn');
-  if (historyRemoveBtn) {
-    historyRemoveBtn.addEventListener('click', () => saveCroppedPlayerPhoto(''));
   }
 
   modalRoot.querySelector('#profile-new-match-btn').addEventListener('click', () => {

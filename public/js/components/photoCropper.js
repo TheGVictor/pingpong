@@ -1,3 +1,4 @@
+import { escapeHtml, renderAvatar } from '../format.js';
 import { createModalHost } from './modalHost.js';
 
 const CROP_VIEW_SIZE = 260;
@@ -315,4 +316,95 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
   });
 
   drawPreview();
+}
+
+/**
+ * Lightbox modal expanding a player's profile photo with 1-tap edit, crop/resize, and remove actions.
+ */
+export function openPhotoViewerModal({
+  modalRoot,
+  player,
+  subtitle = '',
+  onSavePhoto,
+  onOpenHistory,
+  onToast,
+}) {
+  if (!player) return;
+
+  const hasPhoto = Boolean(player.photoUrl);
+  const { close } = createModalHost(
+    modalRoot,
+    player.name,
+    `
+      <div class="photo-viewer-stage">
+        ${
+          hasPhoto
+            ? `<img src="${escapeHtml(player.photoUrl)}" alt="Foto de ${escapeHtml(player.name)}" class="photo-viewer-img" />`
+            : `<div class="photo-viewer-empty">
+                 ${renderAvatar(player, 'avatar-jumbo')}
+                 <span class="photo-viewer-empty-text">Sem foto cadastrada ainda</span>
+               </div>`
+        }
+        ${subtitle ? `<div class="photo-viewer-sub">${escapeHtml(subtitle)}</div>` : ''}
+      </div>
+
+      <div class="photo-viewer-actions">
+        <label for="viewer-photo-file" class="btn btn-sm btn-primary">
+          📷 ${hasPhoto ? 'Trocar foto' : 'Adicionar foto'}
+        </label>
+        <input type="file" id="viewer-photo-file" accept="image/*" hidden />
+        ${
+          hasPhoto
+            ? `
+              <button type="button" id="viewer-resize-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
+              <button type="button" id="viewer-remove-btn" class="btn btn-sm btn-danger-outline">Remover</button>
+            `
+            : ''
+        }
+      </div>
+
+      ${
+        onOpenHistory
+          ? `<button type="button" id="viewer-open-history-btn" class="btn btn-secondary" style="width:100%;">Ver Perfil e Histórico de Jogos</button>`
+          : ''
+      }
+    `,
+  );
+
+  const fileInput = modalRoot.querySelector('#viewer-photo-file');
+  const resizeBtn = modalRoot.querySelector('#viewer-resize-btn');
+  const removeBtn = modalRoot.querySelector('#viewer-remove-btn');
+  const historyBtn = modalRoot.querySelector('#viewer-open-history-btn');
+
+  const launchCropper = (source) => {
+    openPhotoCropModal({
+      modalRoot,
+      source,
+      onToast,
+      onConfirm: async (croppedDataUrl) => {
+        await onSavePhoto?.(croppedDataUrl);
+      },
+    });
+  };
+
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    launchCropper(file);
+  });
+
+  resizeBtn?.addEventListener('click', () => {
+    if (player.photoUrl) launchCropper(player.photoUrl);
+  });
+
+  removeBtn?.addEventListener('click', async () => {
+    close();
+    await onSavePhoto?.('');
+  });
+
+  historyBtn?.addEventListener('click', () => {
+    close();
+    onOpenHistory();
+  });
 }

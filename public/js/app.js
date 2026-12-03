@@ -17,6 +17,7 @@ import {
   openSettingsModal,
   openStandingsModal,
 } from './components/modals.js';
+import { openPhotoViewerModal } from './components/photoCropper.js';
 import { renderProfilesView } from './components/profilesView.js';
 import { generateChampionshipFacts } from './facts.js';
 import { escapeHtml, getShortName, renderAvatar } from './format.js';
@@ -118,8 +119,37 @@ function renderApp({ jumpToFresh = false } = {}) {
     container: mainContent,
     state: appState,
     onOpenPlayerHistory: handleOpenPlayerHistory,
+    onExpandPlayerPhoto: handleExpandPlayerPhoto,
     onOpenNewPlayer: () => handleOpenPlayerModal(null),
     onOpenMatchModal: (opts) => handleOpenMatchModal(opts),
+  });
+}
+
+function handleExpandPlayerPhoto(playerId) {
+  if (!appState) return;
+  const player = appState.players.find((p) => p.id === playerId);
+  if (!player) return;
+  const standing = appState.standings.find((s) => s.playerId === playerId);
+
+  openPhotoViewerModal({
+    modalRoot: cropModalRoot,
+    player,
+    subtitle:
+      standing && standing.played > 0
+        ? `${standing.rank}º lugar • ${standing.wins}V - ${standing.losses}D (${standing.winRate}%)`
+        : 'Sem jogos ainda',
+    onToast: showToast,
+    onSavePhoto: async (nextPhotoUrl) => {
+      try {
+        const res = await api.updatePlayer(player.id, { photoUrl: nextPhotoUrl });
+        applyNewState(res.state, { isLocalMutation: true });
+        syncUserWithPlayers(res.state?.players || []);
+        showToast(nextPhotoUrl ? 'Foto atualizada!' : 'Foto removida.');
+      } catch (error) {
+        showToast(error.message, true);
+      }
+    },
+    onOpenHistory: () => handleOpenPlayerHistory(playerId),
   });
 }
 
