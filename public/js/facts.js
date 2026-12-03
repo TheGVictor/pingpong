@@ -94,10 +94,31 @@ export function generateChampionshipFacts(state) {
   const activePlayers = players.filter((p) => p.active);
   const playersById = new Map(players.map((p) => [p.id, p]));
   const friendlyNames = buildFriendlyNamesMap(players);
+  const openChallenges = (Array.isArray(state?.challenges) ? state.challenges : []).filter(
+    (c) => c.status === 'open',
+  );
+
+  const challengeFacts = openChallenges.slice(0, 3).map((ch, idx) => {
+    const c1 = friendlyNames.get(ch.challengerId) || getShortName(ch.challengerName);
+    const c2 = friendlyNames.get(ch.challengedId) || getShortName(ch.challengedName);
+    return {
+      id: `challenge-open-${ch.id}`,
+      category: 'DESAFIO LANÇADO',
+      emoji: '⚔️',
+      tone: 'rivalry',
+      headline: `${c1} × ${c2}`,
+      text: ch.message
+        ? `${c1} desafiou ${c2}: "${ch.message}"`
+        : `${c1} desafiou ${c2} para um X1! Todo mundo de olho.`,
+      focusPlayerId: ch.challengedId,
+      priority: 105 - idx,
+    };
+  });
 
   if (matches.length === 0) {
     const target = settings.pointsToWin || 7;
     return [
+      ...challengeFacts,
       {
         id: 'starter-ready',
         category: 'MESA PRONTA',
@@ -141,7 +162,7 @@ export function generateChampionshipFacts(state) {
     ];
   }
 
-  const facts = [];
+  const facts = [...challengeFacts];
   const chronological = [...matches].sort(
     (a, b) => new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime() || a.id - b.id,
   );
@@ -460,6 +481,198 @@ export function generateChampionshipFacts(state) {
 }
 
 /**
+ * Build dynamic humorous facts and broadcast headlines for Doubles mode.
+ */
+export function generateDoublesFacts(state) {
+  const settings = state?.settings || DEFAULT_SETTINGS;
+  const players = Array.isArray(state?.players) ? state.players : [];
+  const doublesMatches = Array.isArray(state?.doublesMatches) ? state.doublesMatches : [];
+  const doublesTeams = Array.isArray(state?.doublesTeams) ? state.doublesTeams : [];
+  const doublesStandings = Array.isArray(state?.doublesStandings) ? state.doublesStandings : [];
+
+  const friendlyNames = buildFriendlyNamesMap(players);
+  const teamNamesMap = state?.teamNames || {};
+  const teamLabel = (id1, id2) => {
+    const low = Math.min(Number(id1), Number(id2));
+    const high = Math.max(Number(id1), Number(id2));
+    const custom = teamNamesMap[`${low}:${high}`];
+    if (custom) return custom;
+    return `${friendlyNames.get(id1) || 'Jogador 1'} & ${friendlyNames.get(id2) || 'Jogador 2'}`;
+  };
+
+  if (doublesMatches.length === 0) {
+    return [
+      {
+        id: 'doubles-starter-ready',
+        category: 'MODO DUPLA',
+        emoji: '👥',
+        tone: 'news',
+        headline: 'Duplas na hora!',
+        text: 'Chegou na mesa? Monte as duplas por ordem de chegada e acompanhe a química.',
+        focusPlayerId: null,
+        priority: 100,
+      },
+      {
+        id: 'doubles-starter-chem',
+        category: 'QUÍMICA',
+        emoji: '🔥',
+        tone: 'epic',
+        headline: 'Sintonia ou Água e Óleo?',
+        text: 'O app compara o desempenho da dupla com a média individual de cada jogador.',
+        focusPlayerId: null,
+        priority: 90,
+      },
+    ];
+  }
+
+  const facts = [];
+  const sortedRecent = [...doublesMatches].sort(
+    (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
+  );
+
+  // 1. Pneus em duplas
+  const shutouts = sortedRecent.filter((m) => Math.min(m.score1, m.score2) === 0);
+  shutouts.slice(0, 3).forEach((m, idx) => {
+    const t1Won = m.score1 > m.score2;
+    const winLabel = t1Won
+      ? teamLabel(m.team1Player1Id, m.team1Player2Id)
+      : teamLabel(m.team2Player1Id, m.team2Player2Id);
+    const loseLabel = t1Won
+      ? teamLabel(m.team2Player1Id, m.team2Player2Id)
+      : teamLabel(m.team1Player1Id, m.team1Player2Id);
+    const wScore = Math.max(m.score1, m.score2);
+    facts.push({
+      id: `d-shutout-${m.id}`,
+      category: 'PNEU EM DUPLA!',
+      emoji: '🥚',
+      tone: 'roast',
+      headline: `${wScore}×0 na dupla`,
+      text: `Em ${formatFactDate(m.playedAt)}, ${winLabel} aplicaram ${wScore}×0 em ${loseLabel}!`,
+      focusTeamKey: t1Won ? m.team2Key : m.team1Key,
+      priority: 100 - idx * 2,
+    });
+  });
+
+  // 2. Química da dupla (melhor e pior)
+  const testedTeams = doublesTeams.filter((t) => t.played >= 2);
+  const [bestChem] = [...testedTeams].sort(
+    (a, b) => (b.chemistry?.delta ?? 0) - (a.chemistry?.delta ?? 0) || b.winRate - a.winRate,
+  );
+  if (bestChem && (bestChem.chemistry?.delta ?? 0) >= 5) {
+    facts.push({
+      id: `d-chem-best-${bestChem.teamKey}`,
+      category: 'SINTONIA FINA',
+      emoji: '🔥',
+      tone: 'streak',
+      headline: `${bestChem.winRate}% juntos`,
+      text: `Química absurda! ${teamLabel(bestChem.player1Id, bestChem.player2Id)} rendem +${bestChem.chemistry.delta}% acima da média individual.`,
+      focusTeamKey: bestChem.teamKey,
+      priority: 96,
+    });
+  }
+
+  const [worstChem] = [...testedTeams].sort(
+    (a, b) => (a.chemistry?.delta ?? 0) - (b.chemistry?.delta ?? 0) || a.winRate - b.winRate,
+  );
+  if (worstChem && (worstChem.chemistry?.delta ?? 0) <= -5 && worstChem.teamKey !== bestChem?.teamKey) {
+    facts.push({
+      id: `d-chem-worst-${worstChem.teamKey}`,
+      category: 'ÁGUA E ÓLEO',
+      emoji: '🧪',
+      tone: 'roast',
+      headline: `${worstChem.chemistry.delta}% de química`,
+      text: `Fogo amigo? ${teamLabel(worstChem.player1Id, worstChem.player2Id)} têm ${worstChem.winRate}% juntos (${worstChem.chemistry.delta}% da média).`,
+      focusTeamKey: worstChem.teamKey,
+      priority: 91,
+    });
+  }
+
+  // 3. Freguesia entre duplas
+  const pairMap = new Map();
+  for (const m of sortedRecent) {
+    const k1 = m.team1Key;
+    const k2 = m.team2Key;
+    if (!k1 || !k2) continue;
+    const [low, high] = k1 <= k2 ? [k1, k2] : [k2, k1];
+    const key = `${low}|${high}`;
+    if (!pairMap.has(key)) {
+      pairMap.set(key, { low, high, lowWins: 0, highWins: 0, total: 0 });
+    }
+    const st = pairMap.get(key);
+    st.total += 1;
+    const winKey = m.score1 > m.score2 ? k1 : k2;
+    if (winKey === low) st.lowWins += 1;
+    else st.highWins += 1;
+  }
+
+  const [topRivalry] = [...pairMap.values()]
+    .filter((r) => r.total >= 2)
+    .sort((a, b) => Math.abs(b.lowWins - b.highWins) - Math.abs(a.lowWins - a.highWins) || b.total - a.total);
+  if (topRivalry) {
+    const domKey = topRivalry.lowWins >= topRivalry.highWins ? topRivalry.low : topRivalry.high;
+    const subKey = domKey === topRivalry.low ? topRivalry.high : topRivalry.low;
+    const domW = Math.max(topRivalry.lowWins, topRivalry.highWins);
+    const subW = Math.min(topRivalry.lowWins, topRivalry.highWins);
+    const domTeam = doublesTeams.find((t) => t.teamKey === domKey);
+    const subTeam = doublesTeams.find((t) => t.teamKey === subKey);
+    if (domTeam && subTeam) {
+      facts.push({
+        id: `d-rivalry-${domKey}-${subKey}`,
+        category: domW - subW >= 2 ? 'FREGUESIA EM DUPLA' : 'CLÁSSICO DE DUPLAS',
+        emoji: '⚔️',
+        tone: 'rivalry',
+        headline: `${domW}×${subW} no confronto`,
+        text: `${teamLabel(domTeam.player1Id, domTeam.player2Id)} lideram por ${domW}×${subW} contra ${teamLabel(subTeam.player1Id, subTeam.player2Id)}.`,
+        focusTeamKey: domKey,
+        priority: 94,
+      });
+    }
+  }
+
+  // 4. Líder individual nas duplas
+  const leader = doublesStandings.find((s) => s.played > 0);
+  if (leader) {
+    const name = friendlyNames.get(leader.playerId) || leader.name;
+    facts.push({
+      id: `d-leader-${leader.playerId}`,
+      category: 'REI DAS DUPLAS',
+      emoji: '👑',
+      tone: 'streak',
+      headline: `${leader.winRate}% em duplas`,
+      text: `${name} lidera o ranking individual de duplas com ${leader.championshipPoints} pts (${leader.wins}V - ${leader.losses}D).`,
+      focusPlayerId: leader.playerId,
+      priority: 89,
+    });
+  }
+
+  // 5. Último jogo
+  const latest = sortedRecent[0];
+  if (latest) {
+    const t1Won = latest.score1 > latest.score2;
+    const winLabel = t1Won
+      ? teamLabel(latest.team1Player1Id, latest.team1Player2Id)
+      : teamLabel(latest.team2Player1Id, latest.team2Player2Id);
+    const loseLabel = t1Won
+      ? teamLabel(latest.team2Player1Id, latest.team2Player2Id)
+      : teamLabel(latest.team1Player1Id, latest.team1Player2Id);
+    const wScore = Math.max(latest.score1, latest.score2);
+    const lScore = Math.min(latest.score1, latest.score2);
+    facts.push({
+      id: `d-latest-${latest.id}`,
+      category: 'ÚLTIMA DE DUPLAS',
+      emoji: '⚡',
+      tone: 'news',
+      headline: `${wScore}×${lScore}`,
+      text: `${winLabel} venceram ${loseLabel} por ${wScore}×${lScore} em ${formatFactDate(latest.playedAt)}.`,
+      focusTeamKey: t1Won ? latest.team1Key : latest.team2Key,
+      priority: 95,
+    });
+  }
+
+  return interleaveByCategory(facts.sort((a, b) => b.priority - a.priority));
+}
+
+/**
  * Compact headline list formatted for the continuous horizontal marquee ticker.
  */
 export function buildMarqueeHeadlines(facts = []) {
@@ -468,5 +681,6 @@ export function buildMarqueeHeadlines(facts = []) {
     emoji: fact.emoji,
     text: fact.text,
     focusPlayerId: fact.focusPlayerId,
+    focusTeamKey: fact.focusTeamKey,
   }));
 }

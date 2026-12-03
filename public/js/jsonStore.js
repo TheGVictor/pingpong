@@ -2,9 +2,13 @@ import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  getTeamKey,
   normalizeName,
   sanitizePhotoUrl,
+  sanitizeTeamName,
   toNameKey,
+  validateChallengeInput,
+  validateDoublesMatchInput,
   validateMatchInput,
   validateSettings,
 } from './domain.js';
@@ -24,10 +28,15 @@ function createSeedDocument() {
   return {
     nextPlayerId: players.length + 1,
     nextMatchId: 1,
+    nextDoublesMatchId: 1,
+    nextChallengeId: 1,
     nextUserId: 1,
     settings: { ...DEFAULT_SETTINGS },
     players,
     matches: [],
+    doublesMatches: [],
+    teamNames: {},
+    challenges: [],
     users: [],
   };
 }
@@ -47,13 +56,24 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
   async function ensureDoc() {
     const existing = await load();
     if (existing && Array.isArray(existing.players) && Array.isArray(existing.matches)) {
+      const doublesMatches = Array.isArray(existing.doublesMatches) ? existing.doublesMatches : [];
+      const challenges = Array.isArray(existing.challenges) ? existing.challenges : [];
       return {
         nextPlayerId: Number(existing.nextPlayerId) || existing.players.length + 1,
         nextMatchId: Number(existing.nextMatchId) || existing.matches.length + 1,
+        nextDoublesMatchId:
+          Number(existing.nextDoublesMatchId) || doublesMatches.length + 1,
+        nextChallengeId: Number(existing.nextChallengeId) || challenges.length + 1,
         nextUserId: Number(existing.nextUserId) || (existing.users?.length || 0) + 1,
         settings: { ...DEFAULT_SETTINGS, ...(existing.settings || {}) },
         players: existing.players,
         matches: existing.matches,
+        doublesMatches,
+        teamNames:
+          existing.teamNames && typeof existing.teamNames === 'object' && !Array.isArray(existing.teamNames)
+            ? existing.teamNames
+            : {},
+        challenges,
         users: Array.isArray(existing.users) ? existing.users : [],
       };
     }
@@ -178,6 +198,16 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         (m) => m.player1Id !== deleted.id && m.player2Id !== deleted.id,
       );
       const removedMatches = beforeMatches - doc.matches.length;
+      doc.doublesMatches = doc.doublesMatches.filter(
+        (m) =>
+          m.team1Player1Id !== deleted.id &&
+          m.team1Player2Id !== deleted.id &&
+          m.team2Player1Id !== deleted.id &&
+          m.team2Player2Id !== deleted.id,
+      );
+      doc.challenges = doc.challenges.filter(
+        (c) => c.challengerId !== deleted.id && c.challengedId !== deleted.id,
+      );
 
       await save(doc);
       return { deleted, removedMatches };
@@ -232,6 +262,18 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         addedByName: normalizeName(addedBy?.name || ''),
       };
       doc.matches.push(match);
+      const nowIso = new Date().toISOString();
+      for (const c of doc.challenges) {
+        if (
+          c.status === 'open' &&
+          ((c.challengerId === p1.id && c.challengedId === p2.id) ||
+            (c.challengerId === p2.id && c.challengedId === p1.id))
+        ) {
+          c.status = 'completed';
+          c.matchId = match.id;
+          c.resolvedAt = nowIso;
+        }
+      }
       await save(doc);
       return { match };
     },
@@ -279,6 +321,18 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         match.notes = String(patch.notes ?? '').trim().slice(0, 120);
       }
       match.playedAt = normalizedPlayedAt;
+      if (patch.team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(patch.team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (patch.team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(patch.team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
 
       await save(doc);
       return { match };
@@ -301,6 +355,268 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       doc.matches = [];
       await save(doc);
       return { removedCount };
+    },
+
+    async listDoublesMatches() {
+      const doc = await ensureDoc();
+      return [...doc.doublesMatches].sort(
+        (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
+      );
+    },
+
+    async getDoublesMatchById(id) {
+      const doc = await ensureDoc();
+      return doc.doublesMatches.find((m) => m.id === Number(id)) || null;
+    },
+
+    async getTeamNames() {
+      const doc = await ensureDoc();
+      return { ...(doc.teamNames || {}) };
+    },
+
+    async createDoublesMatch({
+      team1Player1Id,
+      team1Player2Id,
+      team2Player1Id,
+      team2Player2Id,
+      score1,
+      score2,
+      team1Name,
+      team2Name,
+      notes = '',
+      playedAt,
+      addedBy = null,
+    }) {
+      const doc = await ensureDoc();
+      const validation = validateDoublesMatchInput({
+        team1Player1Id,
+        team1Player2Id,
+        team2Player1Id,
+        team2Player2Id,
+        score1,
+        score2,
+        settings: doc.settings,
+      });
+      if (!validation.valid) {
+        return { error: validation.message, code: validation.code, status: 400 };
+      }
+
+      const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
+      const found = ids.map((id) => doc.players.find((p) => p.id === id));
+      if (found.some((p) => !p)) {
+        return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+      }
+
+      const normalizedPlayedAt = normalizePlayedAt(playedAt);
+      if (!normalizedPlayedAt) {
+        return { error: 'Data/hora da partida inválida.', status: 400 };
+      }
+
+      const doublesMatch = {
+        id: doc.nextDoublesMatchId++,
+        team1Player1Id: ids[0],
+        team1Player2Id: ids[1],
+        team2Player1Id: ids[2],
+        team2Player2Id: ids[3],
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: String(notes ?? '').trim().slice(0, 120),
+        playedAt: normalizedPlayedAt,
+        createdAt: new Date().toISOString(),
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: normalizeName(addedBy?.name || ''),
+      };
+      doc.doublesMatches.push(doublesMatch);
+      if (team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
+      await save(doc);
+      return { doublesMatch };
+    },
+
+    async updateDoublesMatch(id, patch) {
+      const doc = await ensureDoc();
+      const match = doc.doublesMatches.find((m) => m.id === Number(id));
+      if (!match) {
+        return { error: 'Partida de duplas não encontrada.', status: 404 };
+      }
+
+      const nextT1P1 = patch.team1Player1Id ?? match.team1Player1Id;
+      const nextT1P2 = patch.team1Player2Id ?? match.team1Player2Id;
+      const nextT2P1 = patch.team2Player1Id ?? match.team2Player1Id;
+      const nextT2P2 = patch.team2Player2Id ?? match.team2Player2Id;
+      const nextScore1 = patch.score1 ?? match.score1;
+      const nextScore2 = patch.score2 ?? match.score2;
+
+      const validation = validateDoublesMatchInput({
+        team1Player1Id: nextT1P1,
+        team1Player2Id: nextT1P2,
+        team2Player1Id: nextT2P1,
+        team2Player2Id: nextT2P2,
+        score1: nextScore1,
+        score2: nextScore2,
+        settings: doc.settings,
+      });
+      if (!validation.valid) {
+        return { error: validation.message, code: validation.code, status: 400 };
+      }
+
+      const ids = [nextT1P1, nextT1P2, nextT2P1, nextT2P2].map(Number);
+      if (ids.some((pid) => !doc.players.some((p) => p.id === pid))) {
+        return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+      }
+
+      const normalizedPlayedAt =
+        patch.playedAt !== undefined ? normalizePlayedAt(patch.playedAt) : match.playedAt;
+      if (!normalizedPlayedAt) {
+        return { error: 'Data/hora da partida inválida.', status: 400 };
+      }
+
+      match.team1Player1Id = ids[0];
+      match.team1Player2Id = ids[1];
+      match.team2Player1Id = ids[2];
+      match.team2Player2Id = ids[3];
+      match.score1 = validation.score1;
+      match.score2 = validation.score2;
+      if (patch.notes !== undefined) {
+        match.notes = String(patch.notes ?? '').trim().slice(0, 120);
+      }
+      match.playedAt = normalizedPlayedAt;
+      if (patch.team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(patch.team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (patch.team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(patch.team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
+
+      await save(doc);
+      return { doublesMatch: match };
+    },
+
+    async deleteDoublesMatch(id) {
+      const doc = await ensureDoc();
+      const idx = doc.doublesMatches.findIndex((m) => m.id === Number(id));
+      if (idx === -1) {
+        return { error: 'Partida de duplas não encontrada.', status: 404 };
+      }
+      const [deleted] = doc.doublesMatches.splice(idx, 1);
+      await save(doc);
+      return { deleted };
+    },
+
+    async resetDoublesMatches() {
+      const doc = await ensureDoc();
+      const removedCount = doc.doublesMatches.length;
+      doc.doublesMatches = [];
+      await save(doc);
+      return { removedCount };
+    },
+
+    async listChallenges() {
+      const doc = await ensureDoc();
+      return [...doc.challenges].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id,
+      );
+    },
+
+    async createChallenge({ challengerId, challengedId, message = '', addedBy = null }) {
+      const doc = await ensureDoc();
+      const validation = validateChallengeInput({ challengerId, challengedId, message });
+      if (!validation.valid) {
+        return { error: validation.message, status: 400 };
+      }
+      const p1 = doc.players.find((p) => p.id === validation.challengerId);
+      const p2 = doc.players.find((p) => p.id === validation.challengedId);
+      if (!p1 || !p2) {
+        return { error: 'Jogador não encontrado para o desafio.', status: 404 };
+      }
+      const existingOpen = doc.challenges.find(
+        (c) =>
+          c.status === 'open' &&
+          ((c.challengerId === p1.id && c.challengedId === p2.id) ||
+            (c.challengerId === p2.id && c.challengedId === p1.id)),
+      );
+      if (existingOpen) {
+        return {
+          error: `Já existe um desafio aberto entre ${p1.name} e ${p2.name}!`,
+          status: 409,
+        };
+      }
+
+      const challenge = {
+        id: doc.nextChallengeId++,
+        challengerId: p1.id,
+        challengedId: p2.id,
+        message: validation.message,
+        status: 'open',
+        matchId: null,
+        createdAt: new Date().toISOString(),
+        resolvedAt: null,
+        createdByUserId: addedBy?.userId ?? null,
+        createdByName: normalizeName(addedBy?.name || ''),
+      };
+      doc.challenges.push(challenge);
+      await save(doc);
+      return { challenge };
+    },
+
+    async cancelChallenge(id) {
+      const doc = await ensureDoc();
+      const challenge = doc.challenges.find((c) => c.id === Number(id));
+      if (!challenge) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      if (challenge.status !== 'open') {
+        return { error: 'Este desafio já foi encerrado.', status: 400 };
+      }
+      challenge.status = 'cancelled';
+      challenge.resolvedAt = new Date().toISOString();
+      await save(doc);
+      return { challenge };
+    },
+
+    async betOnChallenge(id, { winnerId, voter }) {
+      const doc = await ensureDoc();
+      const challenge = doc.challenges.find((c) => c.id === Number(id));
+      if (!challenge) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      if (challenge.status !== 'open') {
+        return { error: 'Este desafio já foi encerrado.', status: 400 };
+      }
+      const targetWinnerId = Number(winnerId);
+      if (targetWinnerId !== challenge.challengerId && targetWinnerId !== challenge.challengedId) {
+        return { error: 'Escolha um dos dois jogadores do desafio para apostar.', status: 400 };
+      }
+      const voterKey = String(voter?.key || voter?.userId || voter?.email || '').trim();
+      if (!voterKey) {
+        return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
+      }
+      if (!challenge.bets || typeof challenge.bets !== 'object') {
+        challenge.bets = {};
+      }
+      challenge.bets[voterKey] = {
+        playerId: targetWinnerId,
+        voterName: normalizeName(voter?.name || 'Jogador'),
+        votedAt: new Date().toISOString(),
+      };
+      await save(doc);
+      return { challenge };
     },
 
     async importSnapshot(snapshot) {

@@ -1,14 +1,20 @@
-import { escapeHtml, renderAvatar } from '../format.js';
+import { escapeHtml, formatDateTime, getShortName, renderAvatar } from '../format.js';
 
 export function renderProfilesView({
   container,
   state,
+  currentUser = null,
   onOpenPlayerHistory,
   onExpandPlayerPhoto,
   onOpenNewPlayer,
   onOpenMatchModal,
+  onOpenChallengeModal,
+  onBetChallenge,
+  onCancelChallenge,
 }) {
   const { players, standings, matches } = state;
+  const openChallenges = (state.challenges || []).filter((c) => c.status === 'open');
+  const linkedPlayerId = currentUser?.linkedPlayerId ? Number(currentUser.linkedPlayerId) : null;
   const standingById = new Map(standings.map((row) => [row.playerId, row]));
 
   const orderedPlayers = [...players].sort((a, b) => {
@@ -93,13 +99,114 @@ export function renderProfilesView({
         </div>
       `;
 
+  const challengesBannerHtml =
+    openChallenges.length > 0
+      ? `
+        <section class="challenges-board" aria-label="Desafios abertos no X1">
+          <div class="challenges-board-header">
+            <div class="challenges-board-title">
+              <span class="challenge-pulse-dot" aria-hidden="true"></span>
+              <span>⚔️ Desafios Abertos (${openChallenges.length})</span>
+            </div>
+            <button type="button" id="board-new-challenge-btn" class="btn btn-sm btn-accent">
+              + Desafiar
+            </button>
+          </div>
+          <div class="challenges-list">
+            ${openChallenges
+              .map((c) => {
+                const isMine =
+                  linkedPlayerId &&
+                  (c.challengerId === linkedPlayerId || c.challengedId === linkedPlayerId);
+                const c1 = {
+                  name: c.challengerName,
+                  color: c.challengerColor,
+                  photoUrl: c.challengerPhotoUrl,
+                };
+                const c2 = {
+                  name: c.challengedName,
+                  color: c.challengedColor,
+                  photoUrl: c.challengedPhotoUrl,
+                };
+                return `
+                  <div class="challenge-card ${isMine ? 'is-mine' : ''}">
+                    <div class="challenge-card-top">
+                      <div class="challenge-duel">
+                        ${renderAvatar(c1, 'avatar-sm')}
+                        <span class="challenge-names">
+                          <strong>${escapeHtml(getShortName(c.challengerName))}</strong>
+                          <span class="challenge-vs">desafiou</span>
+                          <strong>${escapeHtml(getShortName(c.challengedName))}</strong>
+                        </span>
+                        ${renderAvatar(c2, 'avatar-sm')}
+                      </div>
+                      <div class="challenge-top-badges">
+                        <div class="challenge-bets-scoreboard" title="Placar de palpites da galera">
+                          <span class="challenge-bets-label">🎯 PALPITES</span>
+                          <span class="challenge-bets-score tabular">
+                            <span class="bets-num">${c.betsCount1 ?? 0}</span>
+                            <span class="bets-x">×</span>
+                            <span class="bets-num">${c.betsCount2 ?? 0}</span>
+                          </span>
+                        </div>
+                        ${
+                          isMine && c.challengedId === linkedPlayerId
+                            ? '<span class="challenge-alert-pill">É com você!</span>'
+                            : ''
+                        }
+                      </div>
+                    </div>
+                    ${
+                      c.message
+                        ? `<div class="challenge-msg">"${escapeHtml(c.message)}"</div>`
+                        : ''
+                    }
+                    <div class="challenge-card-footer">
+                      <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}</span>
+                      <div class="challenge-actions">
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-secondary"
+                          data-bet-challenge="${c.id}"
+                        >
+                          🎯 Aposte no vencedor
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-primary"
+                          data-play-challenge="${c.id}"
+                        >
+                          Registrar Placar
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-secondary"
+                          data-cancel-challenge="${c.id}"
+                          title="Cancelar desafio"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </section>
+      `
+      : '';
+
   container.innerHTML = `
+    ${challengesBannerHtml}
+
     <div class="section-toolbar">
       <div>
         <h2 class="card-title">Jogadores (${players.length})</h2>
         <p class="card-subtitle">Toque na foto para ampliar ou no perfil para ver jogos</p>
       </div>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="challenge-home-btn" class="btn btn-sm btn-secondary">⚔️ Desafiar</button>
         <button type="button" id="add-player-home-btn" class="btn btn-sm btn-secondary">+ Jogador</button>
         ${
           !hasMatches
@@ -113,6 +220,37 @@ export function renderProfilesView({
   `;
 
   container.querySelector('#add-player-home-btn').addEventListener('click', onOpenNewPlayer);
+  container.querySelector('#challenge-home-btn')?.addEventListener('click', () => {
+    onOpenChallengeModal?.();
+  });
+  container.querySelector('#board-new-challenge-btn')?.addEventListener('click', () => {
+    onOpenChallengeModal?.();
+  });
+
+  container.querySelectorAll('[data-play-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = openChallenges.find((c) => c.id === Number(btn.dataset.playChallenge));
+      if (ch) {
+        onOpenMatchModal({
+          player1Id: ch.challengerId,
+          player2Id: ch.challengedId,
+        });
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-bet-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = openChallenges.find((c) => c.id === Number(btn.dataset.betChallenge));
+      if (ch) onBetChallenge?.(ch);
+    });
+  });
+
+  container.querySelectorAll('[data-cancel-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onCancelChallenge?.(Number(btn.dataset.cancelChallenge));
+    });
+  });
 
   const firstMatchBtn = container.querySelector('#first-match-home-btn');
   if (firstMatchBtn) {

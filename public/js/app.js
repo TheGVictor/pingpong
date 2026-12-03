@@ -3,6 +3,13 @@ import {
   openAuthEntryModal,
   openMyProfileModal,
 } from './components/authModals.js';
+import { openChallengeBetModal, openChallengeModal } from './components/challengeModals.js';
+import {
+  openConfirmDeleteDoublesMatchModal,
+  openDoublesMatchModal,
+  openDoublesTeamModal,
+} from './components/doublesModals.js';
+import { renderDoublesView } from './components/doublesView.js';
 import {
   createFlashCardsController,
   createMarqueeController,
@@ -19,7 +26,7 @@ import {
 } from './components/modals.js';
 import { openPhotoViewerModal } from './components/photoCropper.js';
 import { renderProfilesView } from './components/profilesView.js';
-import { generateChampionshipFacts } from './facts.js';
+import { generateChampionshipFacts, generateDoublesFacts } from './facts.js';
 import { escapeHtml, getShortName, renderAvatar } from './format.js';
 import { createRealtimeSync } from './realtimeSync.js';
 
@@ -32,12 +39,22 @@ const toastRoot = document.getElementById('toast-root');
 const headerTitle = document.getElementById('header-title');
 const rulesBadgeBtn = document.getElementById('rules-badge-btn');
 const myProfileBtn = document.getElementById('open-my-profile-btn');
+const modeSinglesBtn = document.getElementById('mode-btn-singles');
+const modeDoublesBtn = document.getElementById('mode-btn-doubles');
+const mobileFabLabel = document.getElementById('mobile-fab-label');
+const desktopNewMatchBtn = document.getElementById('desktop-new-match-btn');
 
 let appState = null;
 let currentUser = null;
 let currentFacts = [];
 let activeModal = null;
 let lastSyncStatus = null;
+let activeMode = 'singles';
+let doublesUiState = {
+  doublesSubTab: 'teams',
+  doublesSearch: '',
+  doublesSelectedPlayerId: null,
+};
 
 function renderUserProfileButton() {
   if (!myProfileBtn) return;
@@ -96,7 +113,10 @@ function updateHeader() {
 
 function renderLiveFeeds({ jumpToFresh = false } = {}) {
   if (!appState) return;
-  currentFacts = generateChampionshipFacts(appState);
+  currentFacts =
+    activeMode === 'doubles'
+      ? generateDoublesFacts(appState)
+      : generateChampionshipFacts(appState);
 
   marqueeSlot.hidden = false;
   marqueeCtrl.render(currentFacts);
@@ -109,19 +129,54 @@ function renderLiveFeeds({ jumpToFresh = false } = {}) {
   });
 }
 
+function updateModeControls() {
+  modeSinglesBtn?.classList.toggle('is-active', activeMode === 'singles');
+  modeDoublesBtn?.classList.toggle('is-active', activeMode === 'doubles');
+  if (mobileFabLabel) {
+    mobileFabLabel.textContent = activeMode === 'doubles' ? 'Dupla' : 'Placar';
+  }
+  if (desktopNewMatchBtn) {
+    desktopNewMatchBtn.textContent = activeMode === 'doubles' ? '+ Dupla' : '+ Placar';
+  }
+}
+
 function renderApp({ jumpToFresh = false } = {}) {
   updateHeader();
+  updateModeControls();
   if (!appState) return;
 
   renderLiveFeeds({ jumpToFresh });
 
+  if (activeMode === 'doubles') {
+    renderDoublesView({
+      container: mainContent,
+      state: appState,
+      uiState: doublesUiState,
+      onUiStateChange: (patch) => {
+        doublesUiState = { ...doublesUiState, ...patch };
+        renderApp();
+      },
+      onOpenNewDoublesMatch: (opts) => handleOpenDoublesMatchModal(opts),
+      onOpenTeamModal: (teamKey) => handleOpenDoublesTeamModal(teamKey),
+      onEditDoublesMatch: (match, returnTeamKey = null) =>
+        handleOpenDoublesMatchModal({ match }, returnTeamKey),
+      onDeleteDoublesMatch: (match, returnTeamKey = null) =>
+        handleDeleteDoublesMatch(match, returnTeamKey),
+    });
+    return;
+  }
+
   renderProfilesView({
     container: mainContent,
     state: appState,
+    currentUser,
     onOpenPlayerHistory: handleOpenPlayerHistory,
     onExpandPlayerPhoto: handleExpandPlayerPhoto,
     onOpenNewPlayer: () => handleOpenPlayerModal(null),
     onOpenMatchModal: (opts) => handleOpenMatchModal(opts),
+    onOpenChallengeModal: (presetChallengedId) => handleOpenChallengeModal(presetChallengedId),
+    onBetChallenge: (challenge) => handleOpenChallengeBetModal(challenge),
+    onCancelChallenge: handleCancelChallenge,
   });
 }
 
@@ -154,7 +209,8 @@ function handleExpandPlayerPhoto(playerId) {
 }
 
 function applyNewState(nextState, { isLocalMutation = true } = {}) {
-  const prevMatchCount = appState?.matches?.length ?? 0;
+  const prevMatchCount =
+    (appState?.matches?.length ?? 0) + (appState?.doublesMatches?.length ?? 0);
   appState = nextState;
 
   if (isLocalMutation) {
@@ -164,11 +220,27 @@ function applyNewState(nextState, { isLocalMutation = true } = {}) {
     realtimeSync.updateConfig(nextState.realtime);
   }
 
-  renderApp({ jumpToFresh: (nextState?.matches?.length ?? 0) > prevMatchCount });
+  const nextMatchCount =
+    (nextState?.matches?.length ?? 0) + (nextState?.doublesMatches?.length ?? 0);
+  renderApp({ jumpToFresh: nextMatchCount > prevMatchCount });
 }
 
 function describeRemoteChange(prevState, nextState) {
   if (!prevState || !nextState) return '🔄 Atualizado ao vivo!';
+
+  const prevChallengeMap = new Map((prevState.challenges || []).map((c) => [c.id, c]));
+  const newChallenge = (nextState.challenges || []).find(
+    (c) => c.status === 'open' && !prevChallengeMap.has(c.id),
+  );
+  if (newChallenge) {
+    return `⚔️ DESAFIO LANÇADO: ${getShortName(newChallenge.challengerName)} desafiou ${getShortName(newChallenge.challengedName)}!`;
+  }
+
+  const prevDoublesMap = new Map((prevState.doublesMatches || []).map((m) => [m.id, m]));
+  const addedDoubles = (nextState.doublesMatches || []).find((m) => !prevDoublesMap.has(m.id));
+  if (addedDoubles) {
+    return `👥 Duplas ao vivo: ${getShortName(addedDoubles.team1Player1Name)} & ${getShortName(addedDoubles.team1Player2Name)} ${addedDoubles.score1} × ${addedDoubles.score2} ${getShortName(addedDoubles.team2Player1Name)} & ${getShortName(addedDoubles.team2Player2Name)}`;
+  }
 
   const prevMatchMap = new Map((prevState.matches || []).map((m) => [m.id, m]));
   const addedMatch = (nextState.matches || []).find((m) => !prevMatchMap.has(m.id));
@@ -198,6 +270,12 @@ function refreshOpenDisplayModal() {
 
   if (activeModal.type === 'standings') {
     handleOpenStandings({ preserveModal: true });
+  } else if (activeModal.type === 'doublesTeam') {
+    if ((appState.doublesTeams || []).some((t) => t.teamKey === activeModal.teamKey)) {
+      handleOpenDoublesTeamModal(activeModal.teamKey);
+    } else {
+      modalRoot.querySelector('#modal-close-btn')?.click();
+    }
   } else if (activeModal.type === 'history') {
     if (appState.players.some((p) => p.id === activeModal.playerId)) {
       const currentFilter = modalRoot.querySelector('#history-opp-filter')?.value || '';
@@ -226,7 +304,9 @@ function handleRemoteState(nextState, { fromRemote } = {}) {
 const marqueeCtrl = createMarqueeController({
   container: marqueeSlot,
   onSelectFact: (fact) => {
-    if (fact?.focusPlayerId && appState?.players?.some((p) => p.id === fact.focusPlayerId)) {
+    if (fact?.focusTeamKey && appState?.doublesTeams?.some((t) => t.teamKey === fact.focusTeamKey)) {
+      handleOpenDoublesTeamModal(fact.focusTeamKey);
+    } else if (fact?.focusPlayerId && appState?.players?.some((p) => p.id === fact.focusPlayerId)) {
       handleOpenPlayerHistory(fact.focusPlayerId);
     } else {
       handleOpenAllFacts(currentFacts);
@@ -236,7 +316,13 @@ const marqueeCtrl = createMarqueeController({
 });
 
 const flashCardsCtrl = createFlashCardsController({
-  onOpenPlayer: (playerId) => handleOpenPlayerHistory(playerId),
+  onOpenPlayer: (playerId, fact) => {
+    if (fact?.focusTeamKey && appState?.doublesTeams?.some((t) => t.teamKey === fact.focusTeamKey)) {
+      handleOpenDoublesTeamModal(fact.focusTeamKey);
+    } else {
+      handleOpenPlayerHistory(playerId);
+    }
+  },
   onOpenAllFacts: (facts) => handleOpenAllFacts(facts),
   isPaused: () => activeModal !== null,
 });
@@ -276,11 +362,107 @@ function handleOpenStandings() {
   openStandingsModal({
     modalRoot,
     state: appState,
+    initialMode: activeMode,
     onOpenPlayerHistory: handleOpenPlayerHistory,
     onClose: () => clearModalStateIfCurrent(marker),
   });
 }
 
+function handleOpenDoublesMatchModal(options = {}, returnTeamKey = null) {
+  if (!appState) return;
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openDoublesMatchModal({
+    modalRoot,
+    state: appState,
+    options,
+    onSuccess: (nextState) => {
+      applyNewState(nextState, { isLocalMutation: true });
+      if (returnTeamKey) {
+        handleOpenDoublesTeamModal(returnTeamKey);
+      }
+    },
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+function handleDeleteDoublesMatch(match, returnTeamKey = null) {
+  if (!appState) return;
+  const confirmMarker = { type: 'form' };
+  activeModal = confirmMarker;
+  openConfirmDeleteDoublesMatchModal({
+    modalRoot,
+    match,
+    onSuccess: (nextState) => {
+      applyNewState(nextState, { isLocalMutation: true });
+      if (
+        returnTeamKey &&
+        (nextState.doublesTeams || []).some((t) => t.teamKey === returnTeamKey)
+      ) {
+        handleOpenDoublesTeamModal(returnTeamKey);
+      }
+    },
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(confirmMarker),
+  });
+}
+
+function handleOpenDoublesTeamModal(teamKey) {
+  if (!appState) return;
+  const marker = { type: 'doublesTeam', teamKey };
+  activeModal = marker;
+  openDoublesTeamModal({
+    modalRoot,
+    teamKey,
+    state: appState,
+    onPlayMatch: (pair) => handleOpenDoublesMatchModal({ team1: pair }, teamKey),
+    onEditMatch: (match, rk) => handleOpenDoublesMatchModal({ match }, rk),
+    onDeleteMatch: (match, rk) => handleDeleteDoublesMatch(match, rk),
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+function handleOpenChallengeModal(presetChallengedId = null) {
+  if (!appState) return;
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openChallengeModal({
+    modalRoot,
+    state: appState,
+    currentUser,
+    presetChallengedId,
+    onSuccess: (nextState) => applyNewState(nextState, { isLocalMutation: true }),
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+function handleOpenChallengeBetModal(challenge) {
+  if (!appState || !challenge) return;
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openChallengeBetModal({
+    modalRoot,
+    challenge,
+    currentUser,
+    onSuccess: (nextState) => applyNewState(nextState, { isLocalMutation: true }),
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+async function handleCancelChallenge(challengeId) {
+  try {
+    const res = await api.cancelChallenge(challengeId);
+    applyNewState(res.state, { isLocalMutation: true });
+    showToast('Desafio cancelado.');
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+function handleOpenMatchModal(options = {}, returnToPlayerId = null) {
 function handleOpenMatchModal(options = {}, returnToPlayerId = null, returnOpponentFilter = '') {
   if (!appState) return;
   const marker = { type: 'form' };
@@ -342,6 +524,8 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
     playerId,
     state: appState,
     initialOpponentFilter,
+    onPlayWithPlayer: (p1Id) => handleOpenMatchModal({ player1Id: p1Id }, playerId),
+    onChallengePlayer: (pId) => handleOpenChallengeModal(pId),
     onPlayWithPlayer: (p1Id, p2Id) =>
       handleOpenMatchModal(
         { player1Id: p1Id, player2Id: p2Id },
@@ -428,8 +612,23 @@ function handleOpenMyProfile() {
   });
 }
 
-document.getElementById('mobile-fab-match').addEventListener('click', () => handleOpenMatchModal());
-document.getElementById('desktop-new-match-btn').addEventListener('click', () => handleOpenMatchModal());
+const handlePrimaryNewMatch = () => {
+  if (activeMode === 'doubles') handleOpenDoublesMatchModal();
+  else handleOpenMatchModal();
+};
+
+document.getElementById('mobile-fab-match').addEventListener('click', handlePrimaryNewMatch);
+desktopNewMatchBtn.addEventListener('click', handlePrimaryNewMatch);
+modeSinglesBtn?.addEventListener('click', () => {
+  if (activeMode === 'singles') return;
+  activeMode = 'singles';
+  renderApp();
+});
+modeDoublesBtn?.addEventListener('click', () => {
+  if (activeMode === 'doubles') return;
+  activeMode = 'doubles';
+  renderApp();
+});
 document.getElementById('open-standings-btn').addEventListener('click', handleOpenStandings);
 if (myProfileBtn) {
   myProfileBtn.addEventListener('click', handleOpenMyProfile);
@@ -464,6 +663,16 @@ async function bootstrap() {
 
     if (!currentUser) {
       handleOpenAuthEntry();
+    } else if (currentUser.linkedPlayerId) {
+      const myOpenChallenges = (appState.challenges || []).filter(
+        (c) => c.status === 'open' && c.challengedId === Number(currentUser.linkedPlayerId),
+      );
+      if (myOpenChallenges.length > 0) {
+        const firstCh = myOpenChallenges[0];
+        showToast(
+          `⚔️ Você foi desafiado por ${getShortName(firstCh.challengerName)}!`,
+        );
+      }
     }
 
     if (

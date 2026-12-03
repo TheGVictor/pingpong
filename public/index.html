@@ -70,8 +70,19 @@
 
     <button type="button" id="mobile-fab-match" class="fab-match mobile-only" aria-label="Registrar nova partida">
       <span class="fab-plus">+</span>
-      <span>Placar</span>
+      <span id="mobile-fab-label">Placar</span>
     </button>
+
+    <nav class="mode-bottom-nav" aria-label="Modo de jogo">
+      <button type="button" id="mode-btn-singles" class="mode-nav-btn is-active" data-mode="singles">
+        <span class="mode-nav-icon" aria-hidden="true">🏓</span>
+        <span>Individual (X1)</span>
+      </button>
+      <button type="button" id="mode-btn-doubles" class="mode-nav-btn" data-mode="doubles">
+        <span class="mode-nav-icon" aria-hidden="true">👥</span>
+        <span>Dupla</span>
+      </button>
+    </nav>
   </div>
 
   <div id="modal-root" class="modal-backdrop" hidden></div>

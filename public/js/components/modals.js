@@ -913,6 +913,7 @@ export function openPlayerHistoryModal({
   state,
   initialOpponentFilter = '',
   onPlayWithPlayer,
+  onChallengePlayer,
   onEditPlayer,
   onEditMatch,
   onDeleteMatch,
@@ -983,9 +984,9 @@ export function openPlayerHistoryModal({
       <div id="history-filter-banner" class="history-filter-banner" hidden></div>
       <div id="history-kpi-strip" class="kpi-strip"></div>
 
-      <div class="modal-actions">
+      <div class="modal-actions" style="flex-wrap:wrap;">
         <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
-        <button type="button" id="profile-edit-btn" class="btn btn-secondary">Editar / Foto</button>
+        <button type="button" id="profile-challenge-btn" class="btn btn-secondary">⚔️ Desafiar</button>
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -1212,49 +1213,68 @@ export function openPlayerHistoryModal({
     onPlayWithPlayer(playerId, opponentFilter ? Number(opponentFilter) : undefined);
   });
 
-  modalRoot.querySelector('#profile-edit-btn').addEventListener('click', () => {
+  modalRoot.querySelector('#profile-challenge-btn')?.addEventListener('click', () => {
     close();
-    onEditPlayer(player);
+    onChallengePlayer?.(playerId);
   });
 }
 
-export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory, onClose }) {
-  const { standings, matches, settings } = state;
-  const hasMatches = matches.length > 0;
+export function openStandingsModal({
+  modalRoot,
+  state,
+  initialMode = 'singles',
+  onOpenPlayerHistory,
+  onClose,
+}) {
+  let mode = initialMode === 'doubles' ? 'doubles' : 'singles';
 
-  const rowsHtml = standings
-    .map((row) => {
-      const diffClass =
-        row.pointDiff > 0 ? 'diff-pos' : row.pointDiff < 0 ? 'diff-neg' : 'diff-zero';
-      const posClass = row.rank <= 3 && hasMatches ? `pos-${row.rank}` : '';
-      return `
-        <tr class="standings-row" data-player-detail="${row.playerId}">
-          <td class="col-rank">
-            <span class="rank-badge ${posClass} tabular">${row.rank}</span>
-          </td>
-          <td class="col-player">
-            <div class="player-cell">
-              ${renderAvatar(row, 'avatar-sm')}
-              <span class="player-cell-name">${escapeHtml(row.name)}</span>
-            </div>
-          </td>
-          <td class="tabular">${row.played}</td>
-          <td class="tabular">${row.wins}</td>
-          <td class="tabular">${row.losses}</td>
-          <td class="tabular ${diffClass}">${formatDiff(row.pointDiff)}</td>
-          <td class="tabular">${row.winRate}%</td>
-          <td class="col-pts">
-            <span class="pts-pill tabular">${row.championshipPoints}</span>
-          </td>
-        </tr>
-      `;
-    })
-    .join('');
+  const renderBody = () => {
+    const isDoubles = mode === 'doubles';
+    const standings = isDoubles ? state.doublesStandings || [] : state.standings || [];
+    const hasMatches = isDoubles
+      ? (state.doublesMatches || []).length > 0
+      : (state.matches || []).length > 0;
+    const { settings } = state;
 
-  const { close } = createModalHost(
-    modalRoot,
-    'Tabela do Campeonato',
-    `
+    const rowsHtml = standings
+      .map((row) => {
+        const diffClass =
+          row.pointDiff > 0 ? 'diff-pos' : row.pointDiff < 0 ? 'diff-neg' : 'diff-zero';
+        const posClass = row.rank <= 3 && hasMatches ? `pos-${row.rank}` : '';
+        return `
+          <tr class="standings-row" data-player-detail="${row.playerId}">
+            <td class="col-rank">
+              <span class="rank-badge ${posClass} tabular">${row.rank}</span>
+            </td>
+            <td class="col-player">
+              <div class="player-cell">
+                ${renderAvatar(row, 'avatar-sm')}
+                <span class="player-cell-name">${escapeHtml(row.name)}</span>
+              </div>
+            </td>
+            <td class="tabular">${row.played}</td>
+            <td class="tabular">${row.wins}</td>
+            <td class="tabular">${row.losses}</td>
+            <td class="tabular ${diffClass}">${formatDiff(row.pointDiff)}</td>
+            <td class="tabular">${row.winRate}%</td>
+            <td class="col-pts">
+              <span class="pts-pill tabular">${row.championshipPoints}</span>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="segmented" style="margin-bottom:12px;">
+        <button type="button" class="segmented-btn ${!isDoubles ? 'is-active' : ''}" data-standings-mode="singles">
+          Individual (X1)
+        </button>
+        <button type="button" class="segmented-btn ${isDoubles ? 'is-active' : ''}" data-standings-mode="doubles">
+          Individual (Duplas)
+        </button>
+      </div>
+
       <div class="table-wrap" style="margin:0 -16px;">
         <table class="standings-table">
           <thead>
@@ -1277,19 +1297,35 @@ export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory, onCl
       <div class="tiebreak-card" style="padding:4px 0 0;">
         <strong>Regras:</strong> 1 set até <strong>${settings.pointsToWin} pts</strong> (${settings.winByTwo ? 'vai a 2' : 'direto'}) • Vitória = <strong>${settings.pointsPerWin} pts</strong>.
         <br>
-        <strong>Desempate:</strong> Pontos • Vitórias • Confronto Direto • Saldo de Pontos • Pontos Pró.
+        <strong>Desempate:</strong> Pontos • Vitórias • ${isDoubles ? '' : 'Confronto Direto • '}Saldo de Pontos • Pontos Pró.
       </div>
-    `,
-    { onClose },
-  );
+    `;
+  };
 
-  modalRoot.querySelectorAll('[data-player-detail]').forEach((rowEl) => {
-    rowEl.addEventListener('click', () => {
-      const id = Number(rowEl.dataset.playerDetail);
-      close();
-      onOpenPlayerHistory(id);
+  const { close } = createModalHost(modalRoot, 'Tabela do Campeonato', renderBody(), { onClose });
+
+  const wireEvents = () => {
+    modalRoot.querySelectorAll('[data-standings-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.standingsMode;
+        const bodyEl = modalRoot.querySelector('.modal-body');
+        if (bodyEl) {
+          bodyEl.innerHTML = renderBody();
+          wireEvents();
+        }
+      });
     });
-  });
+
+    modalRoot.querySelectorAll('[data-player-detail]').forEach((rowEl) => {
+      rowEl.addEventListener('click', () => {
+        const id = Number(rowEl.dataset.playerDetail);
+        close();
+        onOpenPlayerHistory(id);
+      });
+    });
+  };
+
+  wireEvents();
 }
 
 export function openFactsModal({ modalRoot, facts = [], onOpenPlayerHistory, onClose }) {
@@ -1510,10 +1546,12 @@ export function openSettingsModal({
   modalRoot.querySelector('#export-json-btn').addEventListener('click', () => {
     const exportPayload = {
       exportedAt: new Date().toISOString(),
-      version: 1,
+      version: 2,
       settings: state.settings,
       players: state.players,
       matches: state.matches,
+      doublesMatches: state.doublesMatches || [],
+      challenges: state.challenges || [],
     };
     const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);

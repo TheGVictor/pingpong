@@ -6,9 +6,13 @@ import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  getTeamKey,
   normalizeName,
   sanitizePhotoUrl,
+  sanitizeTeamName,
   toNameKey,
+  validateChallengeInput,
+  validateDoublesMatchInput,
   validateMatchInput,
   validateSettings,
 } from './rules.js';
@@ -41,6 +45,40 @@ function mapMatchRow(row) {
     createdAt: row.created_at,
     addedByUserId: row.created_by_user_id ?? null,
     addedByName: row.created_by_name || '',
+  };
+}
+
+function mapDoublesMatchRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    team1Player1Id: row.team1_player1_id,
+    team1Player2Id: row.team1_player2_id,
+    team2Player1Id: row.team2_player1_id,
+    team2Player2Id: row.team2_player2_id,
+    score1: row.score1,
+    score2: row.score2,
+    notes: row.notes || '',
+    playedAt: row.played_at,
+    createdAt: row.created_at,
+    addedByUserId: row.created_by_user_id ?? null,
+    addedByName: row.created_by_name || '',
+  };
+}
+
+function mapChallengeRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    challengerId: row.challenger_id,
+    challengedId: row.challenged_id,
+    message: row.message || '',
+    status: row.status || 'open',
+    matchId: row.match_id ?? null,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at || null,
+    createdByUserId: row.created_by_user_id ?? null,
+    createdByName: row.created_by_name || '',
   };
 }
 
@@ -100,6 +138,40 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     );
 
     CREATE INDEX IF NOT EXISTS idx_matches_played_at ON matches(played_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS doubles_matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      team1_player1_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      team1_player2_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      team2_player1_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      team2_player2_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      score1 INTEGER NOT NULL,
+      score2 INTEGER NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      played_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      created_by_user_id TEXT DEFAULT NULL,
+      created_by_name TEXT NOT NULL DEFAULT '',
+      CHECK (score1 >= 0 AND score2 >= 0 AND score1 != score2)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_doubles_matches_played_at ON doubles_matches(played_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS challenges (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      challenger_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      challenged_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      message TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      match_id INTEGER REFERENCES matches(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT DEFAULT NULL,
+      created_by_user_id TEXT DEFAULT NULL,
+      created_by_name TEXT NOT NULL DEFAULT '',
+      CHECK (challenger_id != challenged_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_challenges_status ON challenges(status, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -395,8 +467,16 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         createdByName,
       );
 
+    const matchId = Number(info.lastInsertRowid);
+    db.prepare(
+      `UPDATE challenges
+       SET status = 'completed', match_id = ?, resolved_at = ?
+       WHERE status = 'open'
+         AND ((challenger_id = ? AND challenged_id = ?) OR (challenger_id = ? AND challenged_id = ?))`,
+    ).run(matchId, now, p1.id, p2.id, p2.id, p1.id);
+
     bumpRevision();
-    return { match: getMatchById(info.lastInsertRowid) };
+    return { match: getMatchById(matchId) };
   }
 
   function updateMatch(id, patch) {
@@ -467,6 +547,365 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     const info = db.prepare('DELETE FROM matches').run();
     bumpRevision();
     return { removedCount: info.changes };
+  }
+
+  function listDoublesMatches() {
+    const rows = db
+      .prepare(
+        `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
+                score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
+         FROM doubles_matches
+         ORDER BY played_at DESC, id DESC`,
+      )
+      .all();
+    return rows.map(mapDoublesMatchRow);
+  }
+
+  function getDoublesMatchById(id) {
+    const row = db
+      .prepare(
+        `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
+                score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
+         FROM doubles_matches WHERE id = ?`,
+      )
+      .get(Number(id));
+    return mapDoublesMatchRow(row);
+  }
+
+  function getTeamNames() {
+    const raw = getSetting('doubles_team_names');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function applyTeamNamesUpdate(t1p1, t1p2, t2p1, t2p2, team1Name, team2Name) {
+    if (team1Name === undefined && team2Name === undefined) return;
+    const map = { ...getTeamNames() };
+    const k1 = getTeamKey(t1p1, t1p2);
+    const k2 = getTeamKey(t2p1, t2p2);
+    if (team1Name !== undefined) {
+      const clean1 = sanitizeTeamName(team1Name);
+      if (clean1) map[k1] = clean1;
+      else delete map[k1];
+    }
+    if (team2Name !== undefined) {
+      const clean2 = sanitizeTeamName(team2Name);
+      if (clean2) map[k2] = clean2;
+      else delete map[k2];
+    }
+    setSetting('doubles_team_names', JSON.stringify(map));
+  }
+
+  function createDoublesMatch({
+    team1Player1Id,
+    team1Player2Id,
+    team2Player1Id,
+    team2Player2Id,
+    score1,
+    score2,
+    team1Name,
+    team2Name,
+    notes = '',
+    playedAt,
+    addedBy = null,
+  }) {
+    const settings = getSettings();
+    const validation = validateDoublesMatchInput({
+      team1Player1Id,
+      team1Player2Id,
+      team2Player1Id,
+      team2Player2Id,
+      score1,
+      score2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const playersList = [
+      getPlayerById(team1Player1Id),
+      getPlayerById(team1Player2Id),
+      getPlayerById(team2Player1Id),
+      getPlayerById(team2Player2Id),
+    ];
+    if (playersList.some((p) => !p)) {
+      return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt = normalizePlayedAt(playedAt);
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
+    const now = new Date().toISOString();
+    const createdByUserId = addedBy?.userId != null ? String(addedBy.userId) : null;
+    const createdByName = addedBy?.name ? normalizeName(addedBy.name) : '';
+
+    const info = db
+      .prepare(
+        `INSERT INTO doubles_matches (
+          team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
+          score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        playersList[0].id,
+        playersList[1].id,
+        playersList[2].id,
+        playersList[3].id,
+        validation.score1,
+        validation.score2,
+        cleanNotes,
+        normalizedPlayedAt,
+        now,
+        createdByUserId,
+        createdByName,
+      );
+
+    applyTeamNamesUpdate(
+      playersList[0].id,
+      playersList[1].id,
+      playersList[2].id,
+      playersList[3].id,
+      team1Name,
+      team2Name,
+    );
+
+    bumpRevision();
+    return { doublesMatch: getDoublesMatchById(info.lastInsertRowid) };
+  }
+
+  function updateDoublesMatch(id, patch) {
+    const current = getDoublesMatchById(id);
+    if (!current) {
+      return { error: 'Partida de duplas não encontrada.', status: 404 };
+    }
+
+    const nextT1P1 = patch.team1Player1Id ?? current.team1Player1Id;
+    const nextT1P2 = patch.team1Player2Id ?? current.team1Player2Id;
+    const nextT2P1 = patch.team2Player1Id ?? current.team2Player1Id;
+    const nextT2P2 = patch.team2Player2Id ?? current.team2Player2Id;
+    const nextScore1 = patch.score1 ?? current.score1;
+    const nextScore2 = patch.score2 ?? current.score2;
+    const settings = getSettings();
+
+    const validation = validateDoublesMatchInput({
+      team1Player1Id: nextT1P1,
+      team1Player2Id: nextT1P2,
+      team2Player1Id: nextT2P1,
+      team2Player2Id: nextT2P2,
+      score1: nextScore1,
+      score2: nextScore2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const playersList = [
+      getPlayerById(nextT1P1),
+      getPlayerById(nextT1P2),
+      getPlayerById(nextT2P1),
+      getPlayerById(nextT2P2),
+    ];
+    if (playersList.some((p) => !p)) {
+      return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt =
+      patch.playedAt !== undefined ? normalizePlayedAt(patch.playedAt) : current.playedAt;
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const nextNotes =
+      patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
+
+    db.prepare(
+      `UPDATE doubles_matches
+       SET team1_player1_id = ?, team1_player2_id = ?, team2_player1_id = ?, team2_player2_id = ?,
+           score1 = ?, score2 = ?, notes = ?, played_at = ?
+       WHERE id = ?`,
+    ).run(
+      playersList[0].id,
+      playersList[1].id,
+      playersList[2].id,
+      playersList[3].id,
+      validation.score1,
+      validation.score2,
+      nextNotes,
+      normalizedPlayedAt,
+      current.id,
+    );
+
+    applyTeamNamesUpdate(
+      playersList[0].id,
+      playersList[1].id,
+      playersList[2].id,
+      playersList[3].id,
+      patch.team1Name,
+      patch.team2Name,
+    );
+
+    bumpRevision();
+    return { doublesMatch: getDoublesMatchById(current.id) };
+  }
+
+  function deleteDoublesMatch(id) {
+    const current = getDoublesMatchById(id);
+    if (!current) {
+      return { error: 'Partida de duplas não encontrada.', status: 404 };
+    }
+    db.prepare('DELETE FROM doubles_matches WHERE id = ?').run(current.id);
+    bumpRevision();
+    return { deleted: current };
+  }
+
+  function resetDoublesMatches() {
+    const info = db.prepare('DELETE FROM doubles_matches').run();
+    bumpRevision();
+    return { removedCount: info.changes };
+  }
+
+  function getChallengeBetsMap() {
+    const raw = getSetting('challenge_bets');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function listChallenges() {
+    const betsMap = getChallengeBetsMap();
+    const rows = db
+      .prepare(
+        `SELECT id, challenger_id, challenged_id, message, status, match_id,
+                created_at, resolved_at, created_by_user_id, created_by_name
+         FROM challenges
+         ORDER BY created_at DESC, id DESC`,
+      )
+      .all();
+    return rows.map((row) => ({
+      ...mapChallengeRow(row),
+      bets: betsMap[String(row.id)] || {},
+    }));
+  }
+
+  function getChallengeById(id) {
+    const betsMap = getChallengeBetsMap();
+    const row = db
+      .prepare(
+        `SELECT id, challenger_id, challenged_id, message, status, match_id,
+                created_at, resolved_at, created_by_user_id, created_by_name
+         FROM challenges WHERE id = ?`,
+      )
+      .get(Number(id));
+    if (!row) return null;
+    return {
+      ...mapChallengeRow(row),
+      bets: betsMap[String(row.id)] || {},
+    };
+  }
+
+  function createChallenge({ challengerId, challengedId, message = '', addedBy = null }) {
+    const validation = validateChallengeInput({ challengerId, challengedId, message });
+    if (!validation.valid) {
+      return { error: validation.message, status: 400 };
+    }
+
+    const p1 = getPlayerById(validation.challengerId);
+    const p2 = getPlayerById(validation.challengedId);
+    if (!p1 || !p2) {
+      return { error: 'Jogador não encontrado para o desafio.', status: 404 };
+    }
+
+    const existingOpen = db
+      .prepare(
+        `SELECT id FROM challenges
+         WHERE status = 'open'
+           AND ((challenger_id = ? AND challenged_id = ?) OR (challenger_id = ? AND challenged_id = ?))
+         LIMIT 1`,
+      )
+      .get(p1.id, p2.id, p2.id, p1.id);
+    if (existingOpen) {
+      return {
+        error: `Já existe um desafio aberto entre ${p1.name} e ${p2.name}!`,
+        status: 409,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const createdByUserId = addedBy?.userId != null ? String(addedBy.userId) : null;
+    const createdByName = addedBy?.name ? normalizeName(addedBy.name) : '';
+
+    const info = db
+      .prepare(
+        `INSERT INTO challenges (
+          challenger_id, challenged_id, message, status, created_at, created_by_user_id, created_by_name
+        ) VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+      )
+      .run(p1.id, p2.id, validation.message, now, createdByUserId, createdByName);
+
+    bumpRevision();
+    return { challenge: getChallengeById(info.lastInsertRowid) };
+  }
+
+  function cancelChallenge(id) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE challenges SET status = 'cancelled', resolved_at = ? WHERE id = ?`).run(
+      now,
+      current.id,
+    );
+    bumpRevision();
+    return { challenge: getChallengeById(current.id) };
+  }
+
+  function betOnChallenge(id, { winnerId, voter }) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    const targetWinnerId = Number(winnerId);
+    if (targetWinnerId !== current.challengerId && targetWinnerId !== current.challengedId) {
+      return { error: 'Escolha um dos dois jogadores do desafio para apostar.', status: 400 };
+    }
+    const voterKey = String(voter?.key || voter?.userId || voter?.email || '').trim();
+    if (!voterKey) {
+      return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
+    }
+
+    const betsMap = getChallengeBetsMap();
+    const key = String(current.id);
+    const currentBets = betsMap[key] && typeof betsMap[key] === 'object' ? { ...betsMap[key] } : {};
+    currentBets[voterKey] = {
+      playerId: targetWinnerId,
+      voterName: normalizeName(voter?.name || 'Jogador'),
+      votedAt: new Date().toISOString(),
+    };
+    betsMap[key] = currentBets;
+    setSetting('challenge_bets', JSON.stringify(betsMap));
+    bumpRevision();
+    return { challenge: getChallengeById(current.id) };
   }
 
   function importSnapshot(snapshot) {
@@ -655,6 +1094,17 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     updateMatch,
     deleteMatch,
     resetMatches,
+    listDoublesMatches,
+    getDoublesMatchById,
+    createDoublesMatch,
+    updateDoublesMatch,
+    deleteDoublesMatch,
+    resetDoublesMatches,
+    getTeamNames,
+    listChallenges,
+    createChallenge,
+    cancelChallenge,
+    betOnChallenge,
     importSnapshot,
     getUserByEmail,
     upsertUser,

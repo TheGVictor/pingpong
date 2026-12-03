@@ -157,6 +157,50 @@ export const api = {
           body: JSON.stringify({ confirm: true }),
         }),
 
+  createDoublesMatch: (payload) =>
+    useBrowserFallback
+      ? browserStore.createDoublesMatch(payload)
+      : requestJson('/api/doubles-matches', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateDoublesMatch: (id, payload) =>
+    useBrowserFallback
+      ? browserStore.updateDoublesMatch(id, payload)
+      : requestJson(`/api/doubles-matches/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }),
+
+  deleteDoublesMatch: (id) =>
+    useBrowserFallback
+      ? browserStore.deleteDoublesMatch(id)
+      : requestJson(`/api/doubles-matches/${id}`, { method: 'DELETE' }),
+
+  resetDoublesMatches: () =>
+    useBrowserFallback
+      ? browserStore.resetDoublesMatches()
+      : requestJson('/api/doubles-matches/reset', {
+          method: 'POST',
+          body: JSON.stringify({ confirm: true }),
+        }),
+
+  createChallenge: (payload) =>
+    useBrowserFallback
+      ? browserStore.createChallenge(payload)
+      : requestJson('/api/challenges', { method: 'POST', body: JSON.stringify(payload) }),
+
+  cancelChallenge: (id) =>
+    useBrowserFallback
+      ? browserStore.cancelChallenge(id)
+      : requestJson(`/api/challenges/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }),
+
+  betOnChallenge: (id, winnerId) =>
+    useBrowserFallback
+      ? browserStore.betOnChallenge(id, winnerId)
+      : requestJson(`/api/challenges/${id}/bet`, {
+          method: 'POST',
+          body: JSON.stringify({ winnerId }),
+        }),
+
   importSnapshot: (snapshot) =>
     useBrowserFallback
       ? browserStore.importSnapshot(snapshot)

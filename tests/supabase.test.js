@@ -211,7 +211,23 @@ function createMockPostgrestServer() {
       }
     }
 
-    res.writeHead(404);
+    if (table === 'doubles_matches') {
+      if (req.method === 'GET') {
+        res.end(JSON.stringify([]));
+        return;
+      }
+    }
+
+    if (table === 'challenges') {
+      if (req.method === 'GET') {
+        res.end(JSON.stringify([]));
+        return;
+      }
+    }
+
+    if (!res.headersSent) {
+      res.writeHead(404);
+    }
     res.end(JSON.stringify({ message: 'Unknown route' }));
   });
 
