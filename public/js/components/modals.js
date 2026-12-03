@@ -1303,7 +1303,14 @@ export function openSettingsModal({
   });
 
   modalRoot.querySelector('#export-json-btn').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const exportPayload = {
+      exportedAt: new Date().toISOString(),
+      version: 1,
+      settings: state.settings,
+      players: state.players,
+      matches: state.matches,
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1319,6 +1326,7 @@ export function openSettingsModal({
   importInput.addEventListener('change', async () => {
     const file = importInput.files?.[0];
     if (!file) return;
+    importBtn.disabled = true;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -1328,6 +1336,9 @@ export function openSettingsModal({
       close();
     } catch (error) {
       onToast(error.message || 'Falha ao importar JSON.', true);
+    } finally {
+      importInput.value = '';
+      importBtn.disabled = false;
     }
   });
 

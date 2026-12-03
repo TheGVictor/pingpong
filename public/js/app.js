@@ -170,11 +170,26 @@ function applyNewState(nextState, { isLocalMutation = true } = {}) {
 function describeRemoteChange(prevState, nextState) {
   if (!prevState || !nextState) return '🔄 Atualizado ao vivo!';
 
-  const prevMatchIds = new Set((prevState.matches || []).map((m) => m.id));
-  const addedMatch = (nextState.matches || []).find((m) => !prevMatchIds.has(m.id));
+  const prevMatchMap = new Map((prevState.matches || []).map((m) => [m.id, m]));
+  const addedMatch = (nextState.matches || []).find((m) => !prevMatchMap.has(m.id));
   if (addedMatch) {
     return `🏓 Ao vivo: ${getShortName(addedMatch.player1Name)} ${addedMatch.score1} × ${addedMatch.score2} ${getShortName(addedMatch.player2Name)}`;
   }
+
+  const updatedMatch = (nextState.matches || []).find((m) => {
+    const prev = prevMatchMap.get(m.id);
+    return prev && (prev.score1 !== m.score1 || prev.score2 !== m.score2);
+  });
+  if (updatedMatch) {
+    return `✏️ Placar ajustado: ${getShortName(updatedMatch.player1Name)} ${updatedMatch.score1} × ${updatedMatch.score2} ${getShortName(updatedMatch.player2Name)}`;
+  }
+
+  const prevPlayerIds = new Set((prevState.players || []).map((p) => p.id));
+  const addedPlayer = (nextState.players || []).find((p) => !prevPlayerIds.has(p.id));
+  if (addedPlayer) {
+    return `👤 Novo jogador: ${getShortName(addedPlayer.name)}`;
+  }
+
   return '🔄 Placar e perfis atualizados ao vivo!';
 }
 
@@ -355,7 +370,8 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
 }
 
 function handleOpenAuthEntry() {
-  const marker = { type: 'form' };
+  if (activeModal?.type === 'auth') return;
+  const marker = { type: 'auth' };
   activeModal = marker;
   openAuthEntryModal({
     modalRoot,
@@ -370,6 +386,12 @@ function handleOpenAuthEntry() {
     onToast: showToast,
   });
 }
+
+window.addEventListener('pingpong:auth-required', () => {
+  currentUser = null;
+  renderUserProfileButton();
+  handleOpenAuthEntry();
+});
 
 function handleOpenMyProfile() {
   if (!appState) return;

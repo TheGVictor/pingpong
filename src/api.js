@@ -1,9 +1,13 @@
 import {
   buildSessionCookieHeader,
+  clearAuthFailures,
   extractSessionToken,
   findMatchingPlayerForName,
+  getRateLimitStatus,
   hashPassword,
+  nameMatchesAccount,
   normalizeEmail,
+  recordAuthFailure,
   sanitizeUserForClient,
   signSessionToken,
   verifyPassword,
@@ -17,25 +21,61 @@ import {
 } from './rules.js';
 
 const MAX_BODY_BYTES = 1024 * 1024;
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export const SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+});
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
     ...extraHeaders,
   });
   res.end(body);
+}
+
+function sanitizeJsonObject(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(sanitizeJsonObject);
+  const clean = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    clean[key] = sanitizeJsonObject(val);
+  }
+  return clean;
+}
+
+async function getDbAuthSeed(db) {
+  return typeof db?.getAuthSecretSeed === 'function' ? await db.getAuthSecretSeed() : '';
 }
 
 async function resolveAuthenticatedUser(req, db) {
   if (typeof db.getUserByEmail !== 'function') return null;
   const token = extractSessionToken(req);
   if (!token) return null;
-  const session = verifySessionToken(token);
+  const session = verifySessionToken(token, process.env, await getDbAuthSeed(db));
   if (!session?.email) return null;
   const user = await db.getUserByEmail(session.email);
   if (!user || String(user.id) !== String(session.userId)) return null;
+  return user;
+}
+
+async function requireAuthenticatedUser(req, res, db) {
+  const user = await resolveAuthenticatedUser(req, db);
+  if (!user) {
+    sendJson(res, 401, {
+      error: 'Faça login com seu nome e e-mail para fazer alterações.',
+      code: 'AUTH_REQUIRED',
+    });
+    return null;
+  }
   return user;
 }
 
@@ -46,14 +86,18 @@ async function readJsonBody(req) {
       if (!trimmed) return {};
       try {
         const parsed = JSON.parse(trimmed);
-        return parsed && typeof parsed === 'object' ? parsed : {};
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? sanitizeJsonObject(parsed)
+          : {};
       } catch {
         const error = new Error('JSON inválido no corpo da requisição.');
         error.status = 400;
         throw error;
       }
     }
-    return req.body && typeof req.body === 'object' ? req.body : {};
+    return req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? sanitizeJsonObject(req.body)
+      : {};
   }
 
   const chunks = [];
@@ -75,8 +119,14 @@ async function readJsonBody(req) {
 
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const error = new Error('Corpo JSON deve ser um objeto.');
+      error.status = 400;
+      throw error;
+    }
+    return sanitizeJsonObject(parsed);
+  } catch (err) {
+    if (err.status) throw err;
     const error = new Error('JSON inválido no corpo da requisição.');
     error.status = 400;
     throw error;
@@ -193,6 +243,14 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       const rawPassword = String(body.password ?? '');
       const existing = await db.getUserByEmail(cleanEmail);
       const isSecure = req?.headers?.['x-forwarded-proto'] === 'https';
+      const rateKey = `enter:${cleanEmail}`;
+      const limitCheck = getRateLimitStatus(rateKey);
+      if (limitCheck.blocked) {
+        sendJson(res, 429, {
+          error: `Muitas tentativas de entrada. Aguarde ${limitCheck.retryAfterSec}s e tente novamente.`,
+        });
+        return true;
+      }
 
       if (existing) {
         if (existing.passwordHash) {
@@ -205,6 +263,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
             return true;
           }
           if (!verifyPassword(rawPassword, existing.passwordHash)) {
+            recordAuthFailure(rateKey);
             sendJson(res, 401, {
               error: 'Senha incorreta para este e-mail.',
               requiresPassword: true,
@@ -212,9 +271,21 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
             });
             return true;
           }
+        } else if (body.name !== undefined && !nameMatchesAccount(body.name, existing.name)) {
+          recordAuthFailure(rateKey);
+          sendJson(res, 401, {
+            error:
+              'Este e-mail já pertence a outro participante. Confirme o nome cadastrado ou use outro e-mail.',
+          });
+          return true;
         }
 
-        const token = signSessionToken({ userId: existing.id, email: existing.email });
+        clearAuthFailures(rateKey);
+        const token = signSessionToken(
+          { userId: existing.id, email: existing.email },
+          process.env,
+          await getDbAuthSeed(db),
+        );
         sendJson(
           res,
           200,
@@ -249,7 +320,12 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         photoUrl: matchedPlayer?.photoUrl || '',
       });
 
-      const token = signSessionToken({ userId: created.id, email: created.email });
+      clearAuthFailures(rateKey);
+      const token = signSessionToken(
+        { userId: created.id, email: created.email },
+        process.env,
+        await getDbAuthSeed(db),
+      );
       sendJson(
         res,
         201,
@@ -296,6 +372,14 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       let nextPasswordHash = currentUser.passwordHash || '';
       const newPassword = String(body.newPassword ?? '');
       if (newPassword) {
+        const profileRateKey = `profile-pw:${currentUser.email}`;
+        const pwLimit = getRateLimitStatus(profileRateKey);
+        if (pwLimit.blocked) {
+          sendJson(res, 429, {
+            error: `Muitas tentativas de senha incorreta. Aguarde ${pwLimit.retryAfterSec}s.`,
+          });
+          return true;
+        }
         if (newPassword.length < 4 || newPassword.length > 100) {
           sendJson(res, 400, { error: 'A nova senha deve ter entre 4 e 100 caracteres.' });
           return true;
@@ -303,10 +387,12 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         if (currentUser.passwordHash) {
           const currentPassword = String(body.currentPassword ?? '');
           if (!verifyPassword(currentPassword, currentUser.passwordHash)) {
+            recordAuthFailure(profileRateKey);
             sendJson(res, 401, { error: 'Senha atual incorreta.' });
             return true;
           }
         }
+        clearAuthFailures(profileRateKey);
         nextPasswordHash = hashPassword(newPassword);
       }
 
@@ -322,7 +408,16 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
       let nextLinkedPlayerId = currentUser.linkedPlayerId ?? null;
       if (body.linkedPlayerId !== undefined) {
-        nextLinkedPlayerId = body.linkedPlayerId ? Number(body.linkedPlayerId) : null;
+        if (body.linkedPlayerId) {
+          const targetPlayer = await db.getPlayerById(Number(body.linkedPlayerId));
+          if (!targetPlayer) {
+            sendJson(res, 404, { error: 'Jogador vinculado não encontrado.' });
+            return true;
+          }
+          nextLinkedPlayerId = targetPlayer.id;
+        } else {
+          nextLinkedPlayerId = null;
+        }
       }
 
       const updatedUser = await db.upsertUser(
@@ -350,7 +445,11 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         }
       }
 
-      const token = signSessionToken({ userId: updatedUser.id, email: updatedUser.email });
+      const token = signSessionToken(
+        { userId: updatedUser.id, email: updatedUser.email },
+        process.env,
+        await getDbAuthSeed(db),
+      );
       const isSecure = req?.headers?.['x-forwarded-proto'] === 'https';
 
       if (syncedPlayerUpdated) {
@@ -416,6 +515,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/players' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
       const body = await readJsonBody(req);
       const result = await db.createPlayer(body);
       if (result.error) {
@@ -434,17 +535,24 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
         const body = await readJsonBody(req);
         const result = await db.updatePlayer(id, body);
         if (result.error) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
+        if (authUser.linkedPlayerId === id && body.photoUrl !== undefined && typeof db.upsertUser === 'function') {
+          await db.upsertUser({ ...authUser, photoUrl: result.player.photoUrl }).catch(() => {});
+        }
         await sendMutationState(res, 200, { player: result.player }, db, options, 'player:updated');
         return true;
       }
 
       if (method === 'DELETE') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
         const result = await db.deletePlayer(id);
         if (result.error) {
           sendJson(res, result.status, { error: result.error });
@@ -469,11 +577,12 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/matches' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
       const body = await readJsonBody(req);
-      const authUser = await resolveAuthenticatedUser(req, db);
       const result = await db.createMatch({
         ...body,
-        addedBy: authUser ? { userId: authUser.id, name: authUser.name } : null,
+        addedBy: { userId: authUser.id, name: authUser.name },
       });
       if (result.error) {
         sendJson(res, result.status, { error: result.error, code: result.code });
@@ -484,6 +593,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/matches/reset' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
       const body = await readJsonBody(req);
       if (body.confirm !== true) {
         sendJson(res, 400, { error: 'Confirmação explícita obrigatória para zerar partidas.' });
@@ -502,6 +613,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/import' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
       const body = await readJsonBody(req);
       const result = await db.importSnapshot(body);
       if (result.error) {
@@ -520,6 +633,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
         const body = await readJsonBody(req);
         const result = await db.updateMatch(id, body);
         if (result.error) {
@@ -531,6 +646,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'DELETE') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
         const result = await db.deleteMatch(id);
         if (result.error) {
           sendJson(res, result.status, { error: result.error });
@@ -554,6 +671,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/settings' && method === 'PATCH') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
       const body = await readJsonBody(req);
       const result = await db.updateSettings(body);
       if (result.error) {

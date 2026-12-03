@@ -28,11 +28,11 @@ function createMockResponse() {
   };
 }
 
-function createMockRequest({ method = 'GET', url, body }) {
+function createMockRequest({ method = 'GET', url, body, headers = {} }) {
   return {
     method,
     url,
-    headers: { host: 'pingpong.vercel.app' },
+    headers: { host: 'pingpong.vercel.app', ...headers },
     body,
   };
 }
@@ -114,12 +114,39 @@ test('Vercel handler works end-to-end with Upstash Redis REST API and __route re
     assert.equal(initial.storageMode, 'cloud');
     assert.equal(initial.players.length, 7);
 
+    // Unauthenticated mutation returns 401 AUTH_REQUIRED
+    const unauthCreateRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=players',
+        body: { name: 'Nao Autorizado' },
+      }),
+      unauthCreateRes,
+    );
+    assert.equal(unauthCreateRes.status, 401);
+    assert.equal(unauthCreateRes.json().code, 'AUTH_REQUIRED');
+
+    // Authenticate first to obtain session Bearer token
+    const enterRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Gabriel', email: 'gabriel@cloud.test' },
+      }),
+      enterRes,
+    );
+    assert.equal(enterRes.status, 201);
+    const authHeaders = { Authorization: `Bearer ${enterRes.json().token}` };
+
     // 2. POST /api/players with pre-parsed req.body (Vercel Node behavior)
     const resCreatePlayer = createMockResponse();
     await vercelHandler(
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=players',
+        headers: authHeaders,
         body: { name: 'Novo Nuvem' },
       }),
       resCreatePlayer,
@@ -134,6 +161,7 @@ test('Vercel handler works end-to-end with Upstash Redis REST API and __route re
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=matches',
+        headers: authHeaders,
         body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 4 },
       }),
       resCreateMatch,

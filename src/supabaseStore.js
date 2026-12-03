@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
@@ -184,6 +185,37 @@ export function createSupabaseStore({ url, key }) {
   const cleanKey = String(key || '').trim();
   const restBase = `${cleanUrl}/rest/v1`;
   let revCounter = 0;
+  let cachedAuthSecretSeed = '';
+
+  async function getAuthSecretSeed() {
+    if (cachedAuthSecretSeed) return cachedAuthSecretSeed;
+    try {
+      const rows = await restRequest('/settings?key=eq.auth_secret&select=value&limit=1');
+      const existing = Array.isArray(rows) ? rows[0]?.value : '';
+      if (typeof existing === 'string' && existing.length >= 32) {
+        cachedAuthSecretSeed = existing;
+        return existing;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      await restRequest('/settings?on_conflict=key', {
+        method: 'POST',
+        prefer: 'resolution=ignore-duplicates,return=minimal',
+        body: {
+          key: 'auth_secret',
+          value: generated,
+          updated_at: new Date().toISOString(),
+        },
+      });
+      const verifyRows = await restRequest('/settings?key=eq.auth_secret&select=value&limit=1').catch(
+        () => null,
+      );
+      const stored = Array.isArray(verifyRows) ? verifyRows[0]?.value : '';
+      cachedAuthSecretSeed = typeof stored === 'string' && stored.length >= 32 ? stored : generated;
+      return cachedAuthSecretSeed;
+    } catch {
+      return '';
+    }
+  }
 
   function buildAuthHeaders(prefer) {
     const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
@@ -674,16 +706,12 @@ export function createSupabaseStore({ url, key }) {
       return { error: checkedSettings.message, status: 400 };
     }
 
-    // Clear existing matches and players before restoring backup
-    await restRequest('/matches?id=gt.0', { method: 'DELETE' });
-    await restRequest('/players?id=gt.0', { method: 'DELETE' });
-
     const seenNames = new Set();
     const idMap = new Map();
     const playersToInsert = [];
 
     snapshot.players.forEach((p, idx) => {
-      const cleanName = normalizeName(p.name);
+      const cleanName = normalizeName(p?.name);
       const key = toNameKey(cleanName);
       if (cleanName.length < 2 || seenNames.has(key)) return;
       seenNames.add(key);
@@ -707,50 +735,69 @@ export function createSupabaseStore({ url, key }) {
       });
     });
 
-    let importedPlayers = 0;
-    if (playersToInsert.length > 0) {
-      const inserted = await restRequest('/players', {
-        method: 'POST',
-        prefer: 'return=representation',
-        body: playersToInsert.map((item) => item.row),
-      });
-      inserted.forEach((row, index) => {
-        idMap.set(playersToInsert[index].oldId, Number(row.id));
-      });
-      importedPlayers = inserted.length;
+    if (playersToInsert.length === 0) {
+      return { error: 'O backup precisa conter pelo menos 1 jogador válido.', status: 400 };
     }
 
-    const matchesToInsert = [];
+    // Clear existing matches and players only after validating replacement rows
+    await restRequest('/matches?id=gt.0', { method: 'DELETE' });
+    await restRequest('/players?id=gt.0', { method: 'DELETE' });
+
+    const insertedPlayers = await restRequest('/players', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: playersToInsert.map((item) => item.row),
+    });
+    insertedPlayers.forEach((row, index) => {
+      idMap.set(playersToInsert[index].oldId, Number(row.id));
+    });
+    const importedPlayers = insertedPlayers.length;
+
+    const preparedMatches = [];
     for (const m of snapshot.matches) {
-      const mappedP1 = idMap.get(Number(m.player1Id));
-      const mappedP2 = idMap.get(Number(m.player2Id));
-      const s1 = Number(m.score1);
-      const s2 = Number(m.score2);
+      const mappedP1 = idMap.get(Number(m?.player1Id));
+      const mappedP2 = idMap.get(Number(m?.player2Id));
+      const s1 = Number(m?.score1);
+      const s2 = Number(m?.score2);
       if (!mappedP1 || !mappedP2 || mappedP1 === mappedP2) continue;
       if (!Number.isInteger(s1) || !Number.isInteger(s2) || s1 < 0 || s2 < 0 || s1 === s2) continue;
 
-      matchesToInsert.push({
-        player1_id: mappedP1,
-        player2_id: mappedP2,
-        score1: s1,
-        score2: s2,
-        notes: String(m.notes ?? '').trim().slice(0, 120),
-        played_at: normalizePlayedAt(m.playedAt) || new Date().toISOString(),
-        created_at: m.createdAt || new Date().toISOString(),
+      preparedMatches.push({
+        addedByUserId: m.addedByUserId != null ? String(m.addedByUserId) : null,
+        addedByName: normalizeName(m.addedByName || ''),
+        row: {
+          player1_id: mappedP1,
+          player2_id: mappedP2,
+          score1: s1,
+          score2: s2,
+          notes: String(m.notes ?? '').trim().slice(0, 120),
+          played_at: normalizePlayedAt(m.playedAt) || new Date().toISOString(),
+          created_at: m.createdAt || new Date().toISOString(),
+        },
       });
     }
 
     let importedMatches = 0;
-    if (matchesToInsert.length > 0) {
+    const nextAttributionMap = {};
+    if (preparedMatches.length > 0) {
       const insertedMatches = await restRequest('/matches', {
         method: 'POST',
         prefer: 'return=representation',
-        body: matchesToInsert,
+        body: preparedMatches.map((item) => item.row),
+      });
+      insertedMatches.forEach((row, index) => {
+        const meta = preparedMatches[index];
+        if (meta?.addedByName) {
+          nextAttributionMap[String(row.id)] = {
+            userId: meta.addedByUserId ?? null,
+            name: meta.addedByName,
+          };
+        }
       });
       importedMatches = insertedMatches.length;
     }
 
-    await saveMatchAttributionMap({});
+    await saveMatchAttributionMap(nextAttributionMap);
     await updateSettings(checkedSettings.settings);
 
     return { importedPlayers, importedMatches };
@@ -802,6 +849,7 @@ export function createSupabaseStore({ url, key }) {
   return {
     storageMode: 'supabase',
     getRevision,
+    getAuthSecretSeed,
     broadcastStateChange,
     getSettings,
     updateSettings,

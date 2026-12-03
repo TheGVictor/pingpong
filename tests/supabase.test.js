@@ -240,12 +240,39 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
     assert.equal(initial.storageMode, 'supabase');
     assert.equal(initial.players.length, 7);
 
+    // Unauthenticated mutation is rejected with 401 AUTH_REQUIRED
+    const unauthPlayerRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=players',
+        body: { name: 'Intruso' },
+      }),
+      unauthPlayerRes,
+    );
+    assert.equal(unauthPlayerRes.status, 401);
+    assert.equal(unauthPlayerRes.json().code, 'AUTH_REQUIRED');
+
+    // Authenticate user before performing writes
+    const enterRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Gabriel Sancinetti', email: 'gabriel@supa.test' },
+      }),
+      enterRes,
+    );
+    assert.equal(enterRes.status, 201);
+    const authHeaders = { Authorization: `Bearer ${enterRes.json().token}` };
+
     // 2. Create player with photoUrl and verify winRate + photoUrl persistence
     const createPlayerRes = createMockResponse();
     await vercelHandler(
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=players',
+        headers: authHeaders,
         body: {
           name: 'Convidado Supabase',
           photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
@@ -265,6 +292,7 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=matches',
+        headers: authHeaders,
         body: { player1Id: gabriel.id, player2Id: harlen.id, score1: 7, score2: 3 },
       }),
       matchRes,
@@ -276,12 +304,34 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
     const gabrielUpdated = matchRes.json().state.players.find((p) => p.id === gabriel.id);
     assert.equal(gabrielUpdated.winRate, 100);
 
-    // 4. Delete player cascades matches cleanly
+    // 4. Empty backup import is rejected WITHOUT deleting existing players/matches
+    const badImportRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=import',
+        headers: authHeaders,
+        body: { players: [], matches: [] },
+      }),
+      badImportRes,
+    );
+    assert.equal(badImportRes.status, 400);
+
+    const checkStateRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({ method: 'GET', url: '/api/index.js?__route=state' }),
+      checkStateRes,
+    );
+    assert.equal(checkStateRes.json().players.length, 8);
+    assert.equal(checkStateRes.json().matches.length, 1);
+
+    // 5. Delete player cascades matches cleanly
     const delPlayerRes = createMockResponse();
     await vercelHandler(
       createMockRequest({
         method: 'DELETE',
         url: `/api/index.js?__route=players/${gabriel.id}`,
+        headers: authHeaders,
       }),
       delPlayerRes,
     );
@@ -411,17 +461,33 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
     assert.equal(initialRes.status, 200);
     assert.equal(initialRes.json().realtime.mode, 'supabase');
 
+    // User onboarding + authenticated match attribution + revision sync in Supabase mode
+    const enterRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Aneska', email: 'aneska@pingpong.com' },
+      }),
+      enterRes,
+    );
+    assert.equal(enterRes.status, 201);
+    const token = enterRes.json().token;
+    assert.ok(token);
+
     const [p1, p2] = initialRes.json().players;
     const matchRes = createMockResponse();
     await vercelHandler(
       createMockRequest({
         method: 'POST',
         url: '/api/index.js?__route=matches',
+        headers: { Authorization: `Bearer ${token}` },
         body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 0 },
       }),
       matchRes,
     );
     assert.equal(matchRes.status, 201);
+    assert.equal(matchRes.json().match.addedByName, 'Aneska');
     const revAfterMatch = matchRes.json().state.revision;
     assert.match(revAfterMatch, /^db:/);
 
@@ -436,20 +502,6 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
     assert.equal(fastCheckRes.json().unchanged, true);
     assert.equal(fastCheckRes.json().revision, revAfterMatch);
 
-    // User onboarding + profile edit + match attribution in Supabase mode
-    const enterRes = createMockResponse();
-    await vercelHandler(
-      createMockRequest({
-        method: 'POST',
-        url: '/api/index.js?__route=auth/enter',
-        body: { name: 'Aneska', email: 'aneska@pingpong.com' },
-      }),
-      enterRes,
-    );
-    assert.equal(enterRes.status, 201);
-    const token = enterRes.json().token;
-    assert.ok(token);
-
     const attributedMatchRes = createMockResponse();
     await vercelHandler(
       createMockRequest({
@@ -463,6 +515,33 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
     assert.equal(attributedMatchRes.status, 201);
     assert.equal(attributedMatchRes.json().match.addedByName, 'Aneska');
     assert.equal(attributedMatchRes.json().state.matches[0].addedByName, 'Aneska');
+
+    // Valid import preserves attribution metadata
+    const importRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=import',
+        headers: { Authorization: `Bearer ${token}` },
+        body: {
+          settings: initialRes.json().settings,
+          players: [p1, p2],
+          matches: [
+            {
+              id: 99,
+              player1Id: p1.id,
+              player2Id: p2.id,
+              score1: 7,
+              score2: 2,
+              addedByName: 'Harlen',
+            },
+          ],
+        },
+      }),
+      importRes,
+    );
+    assert.equal(importRes.status, 200);
+    assert.equal(importRes.json().state.matches[0].addedByName, 'Harlen');
   } finally {
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = prevUrl;

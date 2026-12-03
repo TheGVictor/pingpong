@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
@@ -25,6 +26,7 @@ function createSeedDocument() {
     nextPlayerId: players.length + 1,
     nextMatchId: 1,
     nextUserId: 1,
+    authSecretSeed: crypto.randomBytes(32).toString('hex'),
     settings: { ...DEFAULT_SETTINGS },
     players,
     matches: [],
@@ -47,6 +49,8 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         nextPlayerId: Number(existing.nextPlayerId) || existing.players.length + 1,
         nextMatchId: Number(existing.nextMatchId) || existing.matches.length + 1,
         nextUserId: Number(existing.nextUserId) || (existing.users?.length || 0) + 1,
+        authSecretSeed:
+          typeof existing.authSecretSeed === 'string' ? existing.authSecretSeed : '',
         settings: { ...DEFAULT_SETTINGS, ...(existing.settings || {}) },
         players: existing.players,
         matches: existing.matches,
@@ -60,6 +64,16 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
   return {
     storageMode,
+
+    async getAuthSecretSeed() {
+      const doc = await ensureDoc();
+      if (typeof doc.authSecretSeed === 'string' && doc.authSecretSeed.length >= 32) {
+        return doc.authSecretSeed;
+      }
+      doc.authSecretSeed = crypto.randomBytes(32).toString('hex');
+      await save(doc);
+      return doc.authSecretSeed;
+    },
 
     async getSettings() {
       const doc = await ensureDoc();
@@ -311,20 +325,24 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
       const cleanPlayers = snapshot.players
         .map((p, idx) => {
-          const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
+          const checkedPhoto = sanitizePhotoUrl(p?.photoUrl || '');
           return {
-            id: Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
-            name: normalizeName(p.name),
-            nickname: normalizeName(p.nickname || '').slice(0, 30),
-            color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
+            id: Number.isInteger(Number(p?.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
+            name: normalizeName(p?.name),
+            nickname: normalizeName(p?.nickname || '').slice(0, 30),
+            color: /^#[0-9a-fA-F]{6}$/.test(String(p?.color ?? ''))
               ? p.color
               : AVATAR_COLORS[idx % AVATAR_COLORS.length],
             photoUrl: checkedPhoto.valid ? checkedPhoto.photoUrl : '',
-            active: p.active !== false,
-            createdAt: p.createdAt || new Date().toISOString(),
+            active: p?.active !== false,
+            createdAt: p?.createdAt || new Date().toISOString(),
           };
         })
         .filter((p) => p.name.length >= 2);
+
+      if (cleanPlayers.length === 0) {
+        return { error: 'O backup precisa conter pelo menos 1 jogador válido.', status: 400 };
+      }
 
       const playerIds = new Set(cleanPlayers.map((p) => p.id));
       const cleanMatches = snapshot.matches
@@ -360,6 +378,7 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         nextPlayerId: maxPlayerId + 1,
         nextMatchId: maxMatchId + 1,
         nextUserId: existingDoc.nextUserId,
+        authSecretSeed: existingDoc.authSecretSeed || '',
         settings: checkedSettings.settings,
         players: cleanPlayers,
         matches: cleanMatches,

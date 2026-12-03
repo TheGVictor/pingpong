@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { handleApiRequest } from './api.js';
+import { handleApiRequest, SECURITY_HEADERS } from './api.js';
 import { createDatabase } from './db.js';
 import {
   createSupabaseStore,
@@ -39,7 +39,10 @@ function resolveSafeStaticPath(publicDir, reqPathname) {
 async function serveStaticFile(res, publicDir, reqPathname) {
   let filePath = resolveSafeStaticPath(publicDir, reqPathname);
   if (!filePath) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.writeHead(403, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      ...SECURITY_HEADERS,
+    });
     res.end('Acesso negado');
     return;
   }
@@ -58,6 +61,7 @@ async function serveStaticFile(res, publicDir, reqPathname) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+      ...SECURITY_HEADERS,
     });
     res.end(content);
   } catch (error) {
@@ -67,6 +71,7 @@ async function serveStaticFile(res, publicDir, reqPathname) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache',
+          ...SECURITY_HEADERS,
         });
         res.end(indexContent);
         return;
@@ -74,7 +79,10 @@ async function serveStaticFile(res, publicDir, reqPathname) {
         // Fall through to 404.
       }
     }
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      ...SECURITY_HEADERS,
+    });
     res.end('Não encontrado');
   }
 }
@@ -131,6 +139,7 @@ export function createAppServer({
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        ...SECURITY_HEADERS,
       });
       res.write('event: connected\ndata: {"ok":true}\n\n');
       sseClients.add(res);

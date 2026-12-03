@@ -292,7 +292,12 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
 
   modalRoot.querySelector('#crop-cancel-btn').addEventListener('click', close);
 
-  modalRoot.querySelector('#crop-save-btn').addEventListener('click', () => {
+  const saveBtn = modalRoot.querySelector('#crop-save-btn');
+  saveBtn.addEventListener('click', async () => {
+    if (saveBtn.disabled) return;
+    saveBtn.disabled = true;
+    const prevText = saveBtn.textContent;
+    saveBtn.textContent = 'Salvando...';
     try {
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = EXPORT_SIZE;
@@ -305,13 +310,15 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
         dataUrl = exportCanvas.toDataURL('image/jpeg', 0.72);
       }
 
+      await onConfirm?.(dataUrl);
       close();
-      onConfirm?.(dataUrl);
     } catch {
       onToast?.(
         'Não foi possível exportar o recorte dessa URL externa. Escolha uma foto do aparelho.',
         true,
       );
+      saveBtn.disabled = false;
+      saveBtn.textContent = prevText;
     }
   });
 
@@ -399,8 +406,14 @@ export function openPhotoViewerModal({
   });
 
   removeBtn?.addEventListener('click', async () => {
-    close();
-    await onSavePhoto?.('');
+    if (removeBtn.disabled) return;
+    removeBtn.disabled = true;
+    try {
+      await onSavePhoto?.('');
+      close();
+    } finally {
+      removeBtn.disabled = false;
+    }
   });
 
   historyBtn?.addEventListener('click', () => {

@@ -165,12 +165,16 @@ test('client evaluateMatchPreview matches server validation for 7-point and win-
   );
 });
 
-test('sanitizePhotoUrl allows safe http(s) and raster data URLs and rejects unsafe schemes', () => {
+test('sanitizePhotoUrl allows safe http(s) and raster data URLs and rejects unsafe or malformed inputs', () => {
   assert.equal(sanitizePhotoUrl('').valid, true);
   assert.equal(sanitizePhotoUrl('https://example.com/avatar.jpg').valid, true);
   assert.equal(sanitizePhotoUrl('data:image/webp;base64,UklGRh4AAABXRUJQVlA4').valid, true);
   assert.equal(sanitizePhotoUrl('javascript:alert(1)').valid, false);
   assert.equal(sanitizePhotoUrl('data:image/svg+xml;base64,PHN2Zz4=').valid, false);
+  assert.equal(sanitizePhotoUrl('http://').valid, false);
+  assert.equal(sanitizePhotoUrl('https://example.com/avatar"onerror=alert(1).png').valid, false);
+  assert.equal(sanitizePhotoUrl('https://example.com/with space.png').valid, false);
+  assert.equal(sanitizePhotoUrl('https://example.com/bad<tag>.png').valid, false);
 });
 
 test('generateChampionshipFacts builds humorous facts for shutouts, marathon games, and rivalries', async () => {

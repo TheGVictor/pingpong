@@ -50,6 +50,16 @@ async function requestJson(url, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && data.code === 'AUTH_REQUIRED') {
+      saveStoredToken('');
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('pingpong:auth-required', {
+            detail: { message: data.error || '' },
+          }),
+        );
+      }
+    }
     const error = new Error(data.error || `Erro ao comunicar com o servidor (${response.status}).`);
     error.status = response.status;
     error.code = data.code;

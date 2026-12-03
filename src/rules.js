@@ -44,8 +44,15 @@ export function toNameKey(name) {
 export function sanitizePhotoUrl(raw) {
   const value = String(raw ?? '').trim();
   if (!value) return { valid: true, photoUrl: '' };
-  if (/^https?:\/\/\S+$/i.test(value) && value.length <= 2048) {
-    return { valid: true, photoUrl: value };
+  if (value.length <= 2048 && /^https?:\/\//i.test(value) && !/[\s"'<>\\]/.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+        return { valid: true, photoUrl: value };
+      }
+    } catch {
+      // Invalid URL syntax; fall through to validation error.
+    }
   }
   if (
     /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value) &&

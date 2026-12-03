@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -182,9 +183,16 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     if (!getSetting('state_revision')) {
       setSetting('state_revision', '1');
     }
+    if (!getSetting('auth_secret')) {
+      setSetting('auth_secret', crypto.randomBytes(32).toString('hex'));
+    }
   }
 
   seedInitialData();
+
+  function getAuthSecretSeed() {
+    return getSetting('auth_secret') || '';
+  }
 
   function getSettings() {
     const raw = getSetting('championship_rules');
@@ -471,6 +479,40 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       return { error: checkedSettings.message, status: 400 };
     }
 
+    const seenNames = new Set();
+    const usedIds = new Set();
+    let maxPid = 0;
+    const cleanPlayers = [];
+    snapshot.players.forEach((p, idx) => {
+      const cleanName = normalizeName(p?.name);
+      const nameKey = toNameKey(cleanName);
+      if (cleanName.length < 2 || seenNames.has(nameKey)) return;
+      seenNames.add(nameKey);
+
+      let pid = Number.isInteger(Number(p?.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1;
+      while (usedIds.has(pid)) pid += 1;
+      usedIds.add(pid);
+      if (pid > maxPid) maxPid = pid;
+
+      const color = /^#[0-9a-fA-F]{6}$/.test(String(p?.color ?? ''))
+        ? p.color
+        : AVATAR_COLORS[cleanPlayers.length % AVATAR_COLORS.length];
+      const checkedPhoto = sanitizePhotoUrl(p?.photoUrl || '');
+      cleanPlayers.push({
+        id: pid,
+        name: cleanName,
+        nickname: normalizeName(p?.nickname || '').slice(0, 30),
+        color,
+        photoUrl: checkedPhoto.valid ? checkedPhoto.photoUrl : '',
+        active: p?.active === false ? 0 : 1,
+        createdAt: p?.createdAt || new Date().toISOString(),
+      });
+    });
+
+    if (cleanPlayers.length === 0) {
+      return { error: 'O backup precisa conter pelo menos 1 jogador válido.', status: 400 };
+    }
+
     const insertPlayer = db.prepare(
       'INSERT INTO players (id, name, nickname, color, photo_url, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     );
@@ -478,7 +520,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       'INSERT INTO matches (id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
 
-    const validIds = new Set();
+    const validIds = new Set(cleanPlayers.map((p) => p.id));
     let importedPlayers = 0;
     let importedMatches = 0;
 
@@ -487,35 +529,30 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       db.exec('DELETE FROM matches');
       db.exec('DELETE FROM players');
 
-      snapshot.players.forEach((p, idx) => {
-        const cleanName = normalizeName(p.name);
-        if (cleanName.length < 2) return;
-        const pid = Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1;
-        const color = /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
-          ? p.color
-          : AVATAR_COLORS[idx % AVATAR_COLORS.length];
-        const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
+      cleanPlayers.forEach((p) => {
         insertPlayer.run(
-          pid,
-          cleanName,
-          normalizeName(p.nickname || '').slice(0, 30),
-          color,
-          checkedPhoto.valid ? checkedPhoto.photoUrl : '',
-          p.active === false ? 0 : 1,
-          p.createdAt || new Date().toISOString(),
+          p.id,
+          p.name,
+          p.nickname,
+          p.color,
+          p.photoUrl,
+          p.active,
+          p.createdAt,
         );
-        validIds.add(pid);
         importedPlayers += 1;
       });
 
+      const usedMatchIds = new Set();
       snapshot.matches.forEach((m, idx) => {
-        const p1 = Number(m.player1Id);
-        const p2 = Number(m.player2Id);
-        const s1 = Number(m.score1);
-        const s2 = Number(m.score2);
+        const p1 = Number(m?.player1Id);
+        const p2 = Number(m?.player2Id);
+        const s1 = Number(m?.score1);
+        const s2 = Number(m?.score2);
         if (!validIds.has(p1) || !validIds.has(p2) || p1 === p2) return;
         if (!Number.isInteger(s1) || !Number.isInteger(s2) || s1 < 0 || s2 < 0 || s1 === s2) return;
-        const mid = Number.isInteger(Number(m.id)) && Number(m.id) > 0 ? Number(m.id) : idx + 1;
+        let mid = Number.isInteger(Number(m?.id)) && Number(m.id) > 0 ? Number(m.id) : idx + 1;
+        while (usedMatchIds.has(mid)) mid += 1;
+        usedMatchIds.add(mid);
         const playedAt = normalizePlayedAt(m.playedAt) || new Date().toISOString();
         insertMatch.run(
           mid,
@@ -604,6 +641,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   return {
     storageMode: 'sqlite',
     getRevision,
+    getAuthSecretSeed,
     getSettings,
     updateSettings,
     listPlayers,

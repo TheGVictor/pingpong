@@ -315,20 +315,24 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
       const cleanPlayers = snapshot.players
         .map((p, idx) => {
-          const checkedPhoto = sanitizePhotoUrl(p.photoUrl || '');
+          const checkedPhoto = sanitizePhotoUrl(p?.photoUrl || '');
           return {
-            id: Number.isInteger(Number(p.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
-            name: normalizeName(p.name),
-            nickname: normalizeName(p.nickname || '').slice(0, 30),
-            color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? ''))
+            id: Number.isInteger(Number(p?.id)) && Number(p.id) > 0 ? Number(p.id) : idx + 1,
+            name: normalizeName(p?.name),
+            nickname: normalizeName(p?.nickname || '').slice(0, 30),
+            color: /^#[0-9a-fA-F]{6}$/.test(String(p?.color ?? ''))
               ? p.color
               : AVATAR_COLORS[idx % AVATAR_COLORS.length],
             photoUrl: checkedPhoto.valid ? checkedPhoto.photoUrl : '',
-            active: p.active !== false,
-            createdAt: p.createdAt || new Date().toISOString(),
+            active: p?.active !== false,
+            createdAt: p?.createdAt || new Date().toISOString(),
           };
         })
         .filter((p) => p.name.length >= 2);
+
+      if (cleanPlayers.length === 0) {
+        return { error: 'O backup precisa conter pelo menos 1 jogador válido.', status: 400 };
+      }
 
       const playerIds = new Set(cleanPlayers.map((p) => p.id));
       const cleanMatches = snapshot.matches

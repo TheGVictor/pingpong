@@ -33,18 +33,24 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-export function getAuthSecret(env = process.env) {
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const AUTH_WINDOW_MS = 60 * 1000;
+const AUTH_MAX_FAILURES = 6;
+const authFailures = new Map();
+
+export function getAuthSecret(env = process.env, storeSecret = '') {
   const base =
     env.AUTH_SECRET ||
     env.SUPABASE_SECRET_KEY ||
     env.SUPABASE_SERVICE_ROLE_KEY ||
     env.UPSTASH_REDIS_REST_TOKEN ||
     env.KV_REST_API_TOKEN ||
-    'pingpong-local-dev-secret';
+    storeSecret ||
+    EPHEMERAL_FALLBACK_SECRET;
   return crypto.createHash('sha256').update(`pingpong-session-v1:${base}`).digest();
 }
 
-export function signSessionToken({ userId, email }, env = process.env) {
+export function signSessionToken({ userId, email }, env = process.env, storeSecret = '') {
   const now = Date.now();
   const payload = {
     uid: userId,
@@ -54,13 +60,13 @@ export function signSessionToken({ userId, email }, env = process.env) {
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getAuthSecret(env))
+    .createHmac('sha256', getAuthSecret(env, storeSecret))
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(token, env = process.env) {
+export function verifySessionToken(token, env = process.env, storeSecret = '') {
   const raw = String(token ?? '').trim();
   const dotIdx = raw.indexOf('.');
   if (dotIdx <= 0) return null;
@@ -70,7 +76,7 @@ export function verifySessionToken(token, env = process.env) {
   if (!encoded || !sig) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', getAuthSecret(env))
+    .createHmac('sha256', getAuthSecret(env, storeSecret))
     .update(encoded)
     .digest('base64url');
 
@@ -92,6 +98,48 @@ export function verifySessionToken(token, env = process.env) {
   } catch {
     return null;
   }
+}
+
+export function getRateLimitStatus(key, now = Date.now()) {
+  const entry = authFailures.get(key);
+  if (!entry) return { blocked: false, retryAfterSec: 0 };
+  if (now - entry.windowStart >= AUTH_WINDOW_MS) {
+    authFailures.delete(key);
+    return { blocked: false, retryAfterSec: 0 };
+  }
+  if (entry.count >= AUTH_MAX_FAILURES) {
+    const retryAfterSec = Math.max(1, Math.ceil((AUTH_WINDOW_MS - (now - entry.windowStart)) / 1000));
+    return { blocked: true, retryAfterSec };
+  }
+  return { blocked: false, retryAfterSec: 0 };
+}
+
+export function recordAuthFailure(key, now = Date.now()) {
+  if (authFailures.size > 1000) {
+    for (const [k, v] of authFailures.entries()) {
+      if (now - v.windowStart >= AUTH_WINDOW_MS) authFailures.delete(k);
+    }
+  }
+  const existing = authFailures.get(key);
+  if (!existing || now - existing.windowStart >= AUTH_WINDOW_MS) {
+    authFailures.set(key, { count: 1, windowStart: now });
+    return;
+  }
+  existing.count += 1;
+}
+
+export function clearAuthFailures(key) {
+  authFailures.delete(key);
+}
+
+export function nameMatchesAccount(inputName, existingName) {
+  const inputClean = normalizeName(inputName).toLocaleLowerCase('pt-BR');
+  const existingClean = normalizeName(existingName).toLocaleLowerCase('pt-BR');
+  if (!inputClean || !existingClean) return false;
+  if (inputClean === existingClean) return true;
+  const inputParts = inputClean.split(' ');
+  const existingParts = existingClean.split(' ');
+  return inputParts.length === 1 && inputParts[0].length >= 2 && inputParts[0] === existingParts[0];
 }
 
 export function parseCookieValue(cookieHeader, name = SESSION_COOKIE_NAME) {

@@ -40,15 +40,34 @@ async function apiFetch(baseUrl, pathname, options = {}) {
     ...options,
   });
   const body = await res.json();
-  return { status: res.status, body };
+  return { status: res.status, headers: res.headers, body };
+}
+
+async function enterAuthSession(
+  baseUrl,
+  { name = 'Gabriel Sancinetti', email = 'gabriel@test.local', password = '' } = {},
+) {
+  const res = await apiFetch(baseUrl, '/api/auth/enter', {
+    method: 'POST',
+    body: JSON.stringify({ name, email, password }),
+  });
+  assert.equal(res.status === 200 || res.status === 201, true);
+  assert.ok(res.body.token);
+  return {
+    token: res.body.token,
+    user: res.body.user,
+    headers: { Authorization: `Bearer ${res.body.token}` },
+  };
 }
 
 test('seeds all 7 initial players, supports full player & match CRUD, and persists cleanly', async () => {
   const ctx = await startTestServer();
   try {
-    // 1. Verify initial seed and default championship rules
+    // 1. Verify initial seed, default rules, and security headers
     const initial = await apiFetch(ctx.baseUrl, '/api/state');
     assert.equal(initial.status, 200);
+    assert.equal(initial.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(initial.headers.get('x-frame-options'), 'DENY');
     assert.deepEqual(
       initial.body.players.map((p) => p.name),
       EXPECTED_INITIAL_PLAYERS,
@@ -56,9 +75,12 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     assert.equal(initial.body.settings.pointsToWin, 7);
     assert.equal(initial.body.settings.pointsPerWin, 3);
 
+    const auth = await enterAuthSession(ctx.baseUrl);
+
     // 2. Player CRUD: create, duplicate check, update, delete
     const createdPlayer = await apiFetch(ctx.baseUrl, '/api/players', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ name: 'Lucas Teste', nickname: 'Canhoto' }),
     });
     assert.equal(createdPlayer.status, 201);
@@ -67,6 +89,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 
     const dupPlayer = await apiFetch(ctx.baseUrl, '/api/players', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ name: '  gabriel sancinetti ' }),
     });
     assert.equal(dupPlayer.status, 409);
@@ -76,6 +99,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
       `/api/players/${createdPlayer.body.player.id}`,
       {
         method: 'PATCH',
+        headers: auth.headers,
         body: JSON.stringify({
           name: 'Lucas Editado',
           active: false,
@@ -91,7 +115,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     const deletedPlayer = await apiFetch(
       ctx.baseUrl,
       `/api/players/${createdPlayer.body.player.id}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: auth.headers },
     );
     assert.equal(deletedPlayer.status, 200);
     assert.equal(deletedPlayer.body.state.players.length, 7);
@@ -103,6 +127,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 
     const badMatch = await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({
         player1Id: gabriel.id,
         player2Id: harlen.id,
@@ -114,6 +139,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 
     const match1 = await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({
         player1Id: gabriel.id,
         player2Id: harlen.id,
@@ -130,6 +156,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     // Edit match1 so Harlen wins 7x5 instead
     const editedMatch = await apiFetch(ctx.baseUrl, `/api/matches/${match1.body.match.id}`, {
       method: 'PATCH',
+      headers: auth.headers,
       body: JSON.stringify({ score1: 5, score2: 7 }),
     });
     assert.equal(editedMatch.status, 200);
@@ -139,6 +166,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     // Enable win-by-two rule and record 9x7
     const settingsRes = await apiFetch(ctx.baseUrl, '/api/settings', {
       method: 'PATCH',
+      headers: auth.headers,
       body: JSON.stringify({ winByTwo: true }),
     });
     assert.equal(settingsRes.status, 200);
@@ -146,6 +174,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 
     const match2 = await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({
         player1Id: aneska.id,
         player2Id: gabriel.id,
@@ -158,6 +187,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     // Delete match2 and confirm standings drop Aneska back to 0
     const delMatch2 = await apiFetch(ctx.baseUrl, `/api/matches/${match2.body.match.id}`, {
       method: 'DELETE',
+      headers: auth.headers,
     });
     assert.equal(delMatch2.status, 200);
     const aneskaRow = delMatch2.body.state.standings.find((s) => s.playerId === aneska.id);
@@ -165,7 +195,10 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 
     // Delete an initial player and ensure reopening the DB doesn't re-seed them
     const bruno = initial.body.players.find((p) => p.name === 'Bruno Grun');
-    await apiFetch(ctx.baseUrl, `/api/players/${bruno.id}`, { method: 'DELETE' });
+    await apiFetch(ctx.baseUrl, `/api/players/${bruno.id}`, {
+      method: 'DELETE',
+      headers: auth.headers,
+    });
 
     const { server: server2 } = createAppServer({ dbPath: ctx.dbPath });
     await new Promise((resolve) => server2.listen(0, '127.0.0.1', resolve));
@@ -188,22 +221,26 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
 test('reset matches requires explicit confirmation and preserves players', async () => {
   const ctx = await startTestServer();
   try {
+    const auth = await enterAuthSession(ctx.baseUrl);
     const initial = await apiFetch(ctx.baseUrl, '/api/state');
     const [p1, p2] = initial.body.players;
 
     await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 3 }),
     });
 
     const unconfirmed = await apiFetch(ctx.baseUrl, '/api/matches/reset', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ confirm: false }),
     });
     assert.equal(unconfirmed.status, 400);
 
     const confirmed = await apiFetch(ctx.baseUrl, '/api/matches/reset', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ confirm: true }),
     });
     assert.equal(confirmed.status, 200);
@@ -220,6 +257,8 @@ test('serves mobile-first static assets and blocks path traversal', async () => 
   try {
     const htmlRes = await fetch(`${ctx.baseUrl}/`);
     assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(htmlRes.headers.get('x-frame-options'), 'DENY');
     assert.match(htmlRes.headers.get('content-type'), /text\/html/);
     const html = await htmlRes.text();
     assert.match(html, /Campeonato de Ping Pong/);
@@ -254,11 +293,13 @@ test('serves mobile-first static assets and blocks path traversal', async () => 
 test('GET /api/h2h returns head-to-head stats for two players', async () => {
   const ctx = await startTestServer();
   try {
+    const auth = await enterAuthSession(ctx.baseUrl);
     const initial = await apiFetch(ctx.baseUrl, '/api/state');
     const [p1, p2] = initial.body.players;
 
     await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 2 }),
     });
 
@@ -272,18 +313,35 @@ test('GET /api/h2h returns head-to-head stats for two players', async () => {
   }
 });
 
-test('POST /api/import restores players, matches, and settings from JSON backup', async () => {
+test('POST /api/import restores players, matches, and settings from JSON backup and rejects empty imports', async () => {
   const ctx = await startTestServer();
   try {
+    const auth = await enterAuthSession(ctx.baseUrl);
     const initial = await apiFetch(ctx.baseUrl, '/api/state');
     const [p1, p2] = initial.body.players;
 
+    // Invalid empty backup must fail WITHOUT wiping existing players
+    const rejectedImport = await apiFetch(ctx.baseUrl, '/api/import', {
+      method: 'POST',
+      headers: auth.headers,
+      body: JSON.stringify({
+        settings: initial.body.settings,
+        players: [],
+        matches: [],
+      }),
+    });
+    assert.equal(rejectedImport.status, 400);
+
+    const afterRejected = await apiFetch(ctx.baseUrl, '/api/state');
+    assert.equal(afterRejected.body.players.length, 7);
+
     const imported = await apiFetch(ctx.baseUrl, '/api/import', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({
         settings: { pointsToWin: 7, pointsPerWin: 3, winByTwo: false, championshipName: 'Copa Escritório' },
         players: [p1, p2],
-        matches: [{ id: 10, player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 5 }],
+        matches: [{ id: 10, player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 5, addedByName: 'Harlen' }],
       }),
     });
     assert.equal(imported.status, 200);
@@ -291,6 +349,7 @@ test('POST /api/import restores players, matches, and settings from JSON backup'
     assert.equal(imported.body.importedMatches, 1);
     assert.equal(imported.body.state.settings.championshipName, 'Copa Escritório');
     assert.equal(imported.body.state.standings[0].championshipPoints, 3);
+    assert.equal(imported.body.state.matches[0].addedByName, 'Harlen');
   } finally {
     await ctx.close();
   }
@@ -299,6 +358,7 @@ test('POST /api/import restores players, matches, and settings from JSON backup'
 test('supports lightweight ?rev= sync checks and real-time SSE stream on local server', async () => {
   const ctx = await startTestServer();
   try {
+    const auth = await enterAuthSession(ctx.baseUrl);
     const initial = await apiFetch(ctx.baseUrl, '/api/state');
     assert.ok(initial.body.revision);
     assert.equal(initial.body.realtime?.mode, 'sse');
@@ -314,6 +374,7 @@ test('supports lightweight ?rev= sync checks and real-time SSE stream on local s
     const abortCtrl = new AbortController();
     const sseRes = await fetch(`${ctx.baseUrl}/api/events`, { signal: abortCtrl.signal });
     assert.equal(sseRes.status, 200);
+    assert.equal(sseRes.headers.get('x-content-type-options'), 'nosniff');
     assert.match(sseRes.headers.get('content-type'), /text\/event-stream/);
 
     const reader = sseRes.body.getReader();
@@ -336,6 +397,7 @@ test('supports lightweight ?rev= sync checks and real-time SSE stream on local s
     const [p1, p2] = initial.body.players;
     const created = await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
+      headers: auth.headers,
       body: JSON.stringify({ player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 0 }),
     });
     assert.equal(created.status, 201);
@@ -417,6 +479,84 @@ test('supports name/email entry, profile editing with password, and match creato
     const { formatAddedTimestamp } = await import('../public/js/format.js');
     const formatted = formatAddedTimestamp('2026-12-03T10:35:00');
     assert.match(formatted, /^às \d{2}h\d{2}min, \d{2}\/\d{2}$/);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('enforces authentication on mutations, verifies passwordless re-entry names, rate-limits bad logins, and strips prototype keys', async () => {
+  const ctx = await startTestServer();
+  try {
+    const initial = await apiFetch(ctx.baseUrl, '/api/state');
+    const [p1, p2] = initial.body.players;
+
+    // 1. Every mutating endpoint requires authentication
+    const protectedRequests = [
+      ['/api/players', 'POST', { name: 'Sem Login' }],
+      ['/api/matches', 'POST', { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 0 }],
+      ['/api/settings', 'PATCH', { winByTwo: true }],
+      ['/api/matches/reset', 'POST', { confirm: true }],
+      ['/api/import', 'POST', { players: [p1], matches: [] }],
+    ];
+    for (const [route, method, payload] of protectedRequests) {
+      const unauth = await apiFetch(ctx.baseUrl, route, {
+        method,
+        body: JSON.stringify(payload),
+      });
+      assert.equal(unauth.status, 401, `${method} ${route} should require auth`);
+      assert.equal(unauth.body.code, 'AUTH_REQUIRED');
+    }
+
+    // 2. Passwordless email re-entry rejects mismatched names
+    await enterAuthSession(ctx.baseUrl, {
+      name: 'Leonardo Magalhães',
+      email: 'leo-protect@test.local',
+    });
+    const mismatch = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Outra Pessoa', email: 'leo-protect@test.local' }),
+    });
+    assert.equal(mismatch.status, 401);
+
+    // 3. Repeated wrong password attempts hit rate limiter (429)
+    await enterAuthSession(ctx.baseUrl, {
+      name: 'Bruno Grun',
+      email: 'ratelimit-protect@test.local',
+      password: 'correta123',
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const attempt = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Bruno Grun',
+          email: 'ratelimit-protect@test.local',
+          password: `errada-${i}`,
+        }),
+      });
+      assert.equal(attempt.status, 401);
+    }
+    const blocked = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Bruno Grun',
+        email: 'ratelimit-protect@test.local',
+        password: 'correta123',
+      }),
+    });
+    assert.equal(blocked.status, 429);
+
+    // 4. Prototype-pollution payloads are sanitized cleanly
+    const auth = await enterAuthSession(ctx.baseUrl, {
+      name: 'Iuri Hidalgo',
+      email: 'iuri-clean@test.local',
+    });
+    const pollutedRes = await apiFetch(ctx.baseUrl, '/api/players', {
+      method: 'POST',
+      headers: auth.headers,
+      body: '{"name":"Seguro Teste","__proto__":{"polluted":true}}',
+    });
+    assert.equal(pollutedRes.status, 201);
+    assert.equal(({}).polluted, undefined);
   } finally {
     await ctx.close();
   }
