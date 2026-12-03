@@ -24,11 +24,11 @@ function createMockResponse() {
   };
 }
 
-function createMockRequest({ method = 'GET', url, body }) {
+function createMockRequest({ method = 'GET', url, body, headers = {} }) {
   return {
     method,
     url,
-    headers: { host: 'pingpong.vercel.app' },
+    headers: { host: 'pingpong.vercel.app', ...headers },
     body,
   };
 }
@@ -95,6 +95,13 @@ function createMockPostgrestServer() {
         if (idx >= 0) state.settings[idx] = body;
         else state.settings.push(body);
         res.end(JSON.stringify([body]));
+        return;
+      }
+      if (req.method === 'DELETE') {
+        const keyFilter = url.searchParams.get('key');
+        const targetKey = keyFilter?.startsWith('eq.') ? keyFilter.slice(3) : '';
+        state.settings = state.settings.filter((s) => s.key !== targetKey);
+        res.end(JSON.stringify([]));
         return;
       }
     }
@@ -428,6 +435,34 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
     assert.equal(fastCheckRes.status, 200);
     assert.equal(fastCheckRes.json().unchanged, true);
     assert.equal(fastCheckRes.json().revision, revAfterMatch);
+
+    // User onboarding + profile edit + match attribution in Supabase mode
+    const enterRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Aneska', email: 'aneska@pingpong.com' },
+      }),
+      enterRes,
+    );
+    assert.equal(enterRes.status, 201);
+    const token = enterRes.json().token;
+    assert.ok(token);
+
+    const attributedMatchRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 5 },
+      }),
+      attributedMatchRes,
+    );
+    assert.equal(attributedMatchRes.status, 201);
+    assert.equal(attributedMatchRes.json().match.addedByName, 'Aneska');
+    assert.equal(attributedMatchRes.json().state.matches[0].addedByName, 'Aneska');
   } finally {
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = prevUrl;

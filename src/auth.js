@@ -1,0 +1,168 @@
+import crypto from 'node:crypto';
+import { normalizeName } from './rules.js';
+
+const SESSION_COOKIE_NAME = 'pingpong_session';
+const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+export function normalizeEmail(raw) {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!value || value.length > 120) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) return null;
+  return value;
+}
+
+export function hashPassword(password) {
+  const raw = String(password ?? '');
+  if (!raw) return '';
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(raw, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(password, storedHash) {
+  const raw = String(password ?? '');
+  if (!raw || !storedHash || !String(storedHash).startsWith('scrypt:')) return false;
+  const parts = String(storedHash).split(':');
+  if (parts.length !== 3) return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+
+  const actualBuf = crypto.scryptSync(raw, salt, 64);
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+export function getAuthSecret(env = process.env) {
+  const base =
+    env.AUTH_SECRET ||
+    env.SUPABASE_SECRET_KEY ||
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.UPSTASH_REDIS_REST_TOKEN ||
+    env.KV_REST_API_TOKEN ||
+    'pingpong-local-dev-secret';
+  return crypto.createHash('sha256').update(`pingpong-session-v1:${base}`).digest();
+}
+
+export function signSessionToken({ userId, email }, env = process.env) {
+  const now = Date.now();
+  const payload = {
+    uid: userId,
+    email: normalizeEmail(email) || '',
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getAuthSecret(env))
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token, env = process.env) {
+  const raw = String(token ?? '').trim();
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+
+  const encoded = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getAuthSecret(env))
+    .update(encoded)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8'));
+    if (!parsed || !parsed.email || !parsed.exp || Date.now() > Number(parsed.exp)) {
+      return null;
+    }
+    return {
+      userId: parsed.uid,
+      email: normalizeEmail(parsed.email),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseCookieValue(cookieHeader, name = SESSION_COOKIE_NAME) {
+  const raw = String(cookieHeader ?? '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return part.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+export function extractSessionToken(req) {
+  const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return parseCookieValue(req?.headers?.cookie || req?.headers?.Cookie || '');
+}
+
+export function buildSessionCookieHeader(token, { clear = false, secure = false } = {}) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${clear ? '' : encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    clear ? 'Max-Age=0' : `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function sanitizeUserForClient(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    name: normalizeName(user.name),
+    email: normalizeEmail(user.email) || user.email,
+    hasPassword: Boolean(user.passwordHash),
+    linkedPlayerId: user.linkedPlayerId ?? null,
+    photoUrl: user.photoUrl || '',
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+export function findMatchingPlayerForName(name, players = []) {
+  const clean = normalizeName(name).toLocaleLowerCase('pt-BR');
+  if (!clean) return null;
+
+  const exact = players.find((p) => normalizeName(p.name).toLocaleLowerCase('pt-BR') === clean);
+  if (exact) return exact;
+
+  const nickExact = players.find(
+    (p) => p.nickname && normalizeName(p.nickname).toLocaleLowerCase('pt-BR') === clean,
+  );
+  if (nickExact) return nickExact;
+
+  const inputFirst = clean.split(' ')[0];
+  if (!inputFirst || inputFirst.length < 3) return null;
+
+  const firstMatches = players.filter(
+    (p) => normalizeName(p.name).toLocaleLowerCase('pt-BR').split(' ')[0] === inputFirst,
+  );
+  return firstMatches.length === 1 ? firstMatches[0] : null;
+}

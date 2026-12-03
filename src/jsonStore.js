@@ -24,9 +24,11 @@ function createSeedDocument() {
   return {
     nextPlayerId: players.length + 1,
     nextMatchId: 1,
+    nextUserId: 1,
     settings: { ...DEFAULT_SETTINGS },
     players,
     matches: [],
+    users: [],
   };
 }
 
@@ -44,9 +46,11 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return {
         nextPlayerId: Number(existing.nextPlayerId) || existing.players.length + 1,
         nextMatchId: Number(existing.nextMatchId) || existing.matches.length + 1,
+        nextUserId: Number(existing.nextUserId) || (existing.users?.length || 0) + 1,
         settings: { ...DEFAULT_SETTINGS, ...(existing.settings || {}) },
         players: existing.players,
         matches: existing.matches,
+        users: Array.isArray(existing.users) ? existing.users : [],
       };
     }
     const seeded = createSeedDocument();
@@ -187,7 +191,7 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return doc.matches.find((m) => m.id === Number(id)) || null;
     },
 
-    async createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt }) {
+    async createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt, addedBy = null }) {
       const doc = await ensureDoc();
       const validation = validateMatchInput({
         player1Id,
@@ -220,6 +224,8 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         notes: String(notes ?? '').trim().slice(0, 120),
         playedAt: normalizedPlayedAt,
         createdAt: new Date().toISOString(),
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: normalizeName(addedBy?.name || ''),
       };
       doc.matches.push(match);
       await save(doc);
@@ -331,6 +337,8 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
           notes: String(m.notes ?? '').trim().slice(0, 120),
           playedAt: normalizePlayedAt(m.playedAt) || new Date().toISOString(),
           createdAt: m.createdAt || new Date().toISOString(),
+          addedByUserId: m.addedByUserId ?? null,
+          addedByName: normalizeName(m.addedByName || ''),
         }))
         .filter(
           (m) =>
@@ -346,16 +354,57 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
       const maxPlayerId = cleanPlayers.reduce((acc, p) => Math.max(acc, p.id), 0);
       const maxMatchId = cleanMatches.reduce((acc, m) => Math.max(acc, m.id), 0);
+      const existingDoc = await ensureDoc();
 
       const doc = {
         nextPlayerId: maxPlayerId + 1,
         nextMatchId: maxMatchId + 1,
+        nextUserId: existingDoc.nextUserId,
         settings: checkedSettings.settings,
         players: cleanPlayers,
         matches: cleanMatches,
+        users: existingDoc.users,
       };
       await save(doc);
       return { importedPlayers: cleanPlayers.length, importedMatches: cleanMatches.length };
+    },
+
+    async getUserByEmail(email) {
+      const target = String(email ?? '').trim().toLowerCase();
+      if (!target) return null;
+      const doc = await ensureDoc();
+      return doc.users.find((u) => String(u.email || '').toLowerCase() === target) || null;
+    },
+
+    async upsertUser(userData, prevEmail = null) {
+      const doc = await ensureDoc();
+      const targetEmail = String(prevEmail || userData.email || '').trim().toLowerCase();
+      const idx = doc.users.findIndex(
+        (u) => (userData.id && u.id === userData.id) || String(u.email || '').toLowerCase() === targetEmail,
+      );
+      const now = new Date().toISOString();
+      if (idx >= 0) {
+        doc.users[idx] = {
+          ...doc.users[idx],
+          ...userData,
+          updatedAt: now,
+        };
+        await save(doc);
+        return doc.users[idx];
+      }
+      const created = {
+        id: userData.id || doc.nextUserId++,
+        name: normalizeName(userData.name),
+        email: String(userData.email || '').trim().toLowerCase(),
+        passwordHash: userData.passwordHash || '',
+        linkedPlayerId: userData.linkedPlayerId ?? null,
+        photoUrl: userData.photoUrl || '',
+        createdAt: userData.createdAt || now,
+        updatedAt: now,
+      };
+      doc.users.push(created);
+      await save(doc);
+      return created;
     },
   };
 }

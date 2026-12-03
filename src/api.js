@@ -1,14 +1,42 @@
-import { buildChampionshipSnapshot, computeHeadToHead } from './rules.js';
+import {
+  buildSessionCookieHeader,
+  extractSessionToken,
+  findMatchingPlayerForName,
+  hashPassword,
+  normalizeEmail,
+  sanitizeUserForClient,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+} from './auth.js';
+import {
+  buildChampionshipSnapshot,
+  computeHeadToHead,
+  normalizeName,
+  sanitizePhotoUrl,
+} from './rules.js';
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+async function resolveAuthenticatedUser(req, db) {
+  if (typeof db.getUserByEmail !== 'function') return null;
+  const token = extractSessionToken(req);
+  if (!token) return null;
+  const session = verifySessionToken(token);
+  if (!session?.email) return null;
+  const user = await db.getUserByEmail(session.email);
+  if (!user || String(user.id) !== String(session.userId)) return null;
+  return user;
 }
 
 async function readJsonBody(req) {
@@ -84,7 +112,15 @@ export async function buildStatePayload(db, options = {}) {
   return options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
 }
 
-async function sendMutationState(res, status, extraPayload, db, options, reason) {
+async function sendMutationState(
+  res,
+  status,
+  extraPayload,
+  db,
+  options,
+  reason,
+  extraHeaders = {},
+) {
   const state = await buildStatePayload(db, options);
   const eventPayload = {
     reason,
@@ -101,7 +137,7 @@ async function sendMutationState(res, status, extraPayload, db, options, reason)
       : Promise.resolve(),
   ]);
 
-  sendJson(res, status, { ...extraPayload, state });
+  sendJson(res, status, { ...extraPayload, state }, extraHeaders);
 }
 
 /**
@@ -121,6 +157,225 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         realtime: options.realtime || null,
         timestamp: new Date().toISOString(),
       });
+      return true;
+    }
+
+    if (pathname === '/api/auth/me' && method === 'GET') {
+      const user = await resolveAuthenticatedUser(req, db);
+      sendJson(res, 200, { user: sanitizeUserForClient(user) });
+      return true;
+    }
+
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      const isSecure = req?.headers?.['x-forwarded-proto'] === 'https';
+      sendJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': buildSessionCookieHeader('', { clear: true, secure: isSecure }) },
+      );
+      return true;
+    }
+
+    if (pathname === '/api/auth/enter' && method === 'POST') {
+      if (typeof db.getUserByEmail !== 'function' || typeof db.upsertUser !== 'function') {
+        sendJson(res, 501, { error: 'Autenticação indisponível neste armazenamento.' });
+        return true;
+      }
+
+      const body = await readJsonBody(req);
+      const cleanEmail = normalizeEmail(body.email);
+      if (!cleanEmail) {
+        sendJson(res, 400, { error: 'Informe um e-mail válido.' });
+        return true;
+      }
+
+      const rawPassword = String(body.password ?? '');
+      const existing = await db.getUserByEmail(cleanEmail);
+      const isSecure = req?.headers?.['x-forwarded-proto'] === 'https';
+
+      if (existing) {
+        if (existing.passwordHash) {
+          if (!rawPassword) {
+            sendJson(res, 401, {
+              error: `Olá, ${existing.name}! Essa conta já tem senha — digite sua senha para entrar.`,
+              requiresPassword: true,
+              accountName: existing.name,
+            });
+            return true;
+          }
+          if (!verifyPassword(rawPassword, existing.passwordHash)) {
+            sendJson(res, 401, {
+              error: 'Senha incorreta para este e-mail.',
+              requiresPassword: true,
+              accountName: existing.name,
+            });
+            return true;
+          }
+        }
+
+        const token = signSessionToken({ userId: existing.id, email: existing.email });
+        sendJson(
+          res,
+          200,
+          {
+            user: sanitizeUserForClient(existing),
+            token,
+            isNew: false,
+            state: await buildStatePayload(db, options),
+          },
+          { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+        );
+        return true;
+      }
+
+      const cleanName = normalizeName(body.name);
+      if (!cleanName || cleanName.length < 2 || cleanName.length > 50) {
+        sendJson(res, 400, { error: 'Informe seu nome (entre 2 e 50 caracteres).' });
+        return true;
+      }
+      if (rawPassword && rawPassword.length < 4) {
+        sendJson(res, 400, { error: 'Se informar senha, ela deve ter pelo menos 4 caracteres.' });
+        return true;
+      }
+
+      const players = await db.listPlayers();
+      const matchedPlayer = findMatchingPlayerForName(cleanName, players);
+      const created = await db.upsertUser({
+        name: cleanName,
+        email: cleanEmail,
+        passwordHash: rawPassword ? hashPassword(rawPassword) : '',
+        linkedPlayerId: matchedPlayer ? matchedPlayer.id : null,
+        photoUrl: matchedPlayer?.photoUrl || '',
+      });
+
+      const token = signSessionToken({ userId: created.id, email: created.email });
+      sendJson(
+        res,
+        201,
+        {
+          user: sanitizeUserForClient(created),
+          token,
+          isNew: true,
+          state: await buildStatePayload(db, options),
+        },
+        { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+      );
+      return true;
+    }
+
+    if (pathname === '/api/auth/profile' && method === 'PATCH') {
+      const currentUser = await resolveAuthenticatedUser(req, db);
+      if (!currentUser) {
+        sendJson(res, 401, { error: 'Faça login para editar seu perfil.' });
+        return true;
+      }
+
+      const body = await readJsonBody(req);
+      const prevEmail = currentUser.email;
+      const nextName =
+        body.name !== undefined ? normalizeName(body.name) : normalizeName(currentUser.name);
+      if (!nextName || nextName.length < 2 || nextName.length > 50) {
+        sendJson(res, 400, { error: 'O nome deve ter entre 2 e 50 caracteres.' });
+        return true;
+      }
+
+      const nextEmail = body.email !== undefined ? normalizeEmail(body.email) : currentUser.email;
+      if (!nextEmail) {
+        sendJson(res, 400, { error: 'Informe um e-mail válido.' });
+        return true;
+      }
+      if (nextEmail !== currentUser.email) {
+        const conflict = await db.getUserByEmail(nextEmail);
+        if (conflict && String(conflict.id) !== String(currentUser.id)) {
+          sendJson(res, 409, { error: 'Este e-mail já está em uso por outro usuário.' });
+          return true;
+        }
+      }
+
+      let nextPasswordHash = currentUser.passwordHash || '';
+      const newPassword = String(body.newPassword ?? '');
+      if (newPassword) {
+        if (newPassword.length < 4 || newPassword.length > 100) {
+          sendJson(res, 400, { error: 'A nova senha deve ter entre 4 e 100 caracteres.' });
+          return true;
+        }
+        if (currentUser.passwordHash) {
+          const currentPassword = String(body.currentPassword ?? '');
+          if (!verifyPassword(currentPassword, currentUser.passwordHash)) {
+            sendJson(res, 401, { error: 'Senha atual incorreta.' });
+            return true;
+          }
+        }
+        nextPasswordHash = hashPassword(newPassword);
+      }
+
+      let nextPhotoUrl = currentUser.photoUrl || '';
+      if (body.photoUrl !== undefined) {
+        const checkedPhoto = sanitizePhotoUrl(body.photoUrl);
+        if (!checkedPhoto.valid) {
+          sendJson(res, 400, { error: checkedPhoto.message });
+          return true;
+        }
+        nextPhotoUrl = checkedPhoto.photoUrl;
+      }
+
+      let nextLinkedPlayerId = currentUser.linkedPlayerId ?? null;
+      if (body.linkedPlayerId !== undefined) {
+        nextLinkedPlayerId = body.linkedPlayerId ? Number(body.linkedPlayerId) : null;
+      }
+
+      const updatedUser = await db.upsertUser(
+        {
+          ...currentUser,
+          name: nextName,
+          email: nextEmail,
+          passwordHash: nextPasswordHash,
+          linkedPlayerId: nextLinkedPlayerId,
+          photoUrl: nextPhotoUrl,
+        },
+        prevEmail,
+      );
+
+      let syncedPlayerUpdated = false;
+      if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
+        const playerPatch = {};
+        if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
+        if (body.name !== undefined) playerPatch.name = nextName;
+        if (Object.keys(playerPatch).length > 0) {
+          const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, playerPatch);
+          if (!resPlayer.error) {
+            syncedPlayerUpdated = true;
+          }
+        }
+      }
+
+      const token = signSessionToken({ userId: updatedUser.id, email: updatedUser.email });
+      const isSecure = req?.headers?.['x-forwarded-proto'] === 'https';
+
+      if (syncedPlayerUpdated) {
+        await sendMutationState(
+          res,
+          200,
+          { user: sanitizeUserForClient(updatedUser), token },
+          db,
+          options,
+          'profile:updated',
+          { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+        );
+        return true;
+      }
+
+      sendJson(
+        res,
+        200,
+        {
+          user: sanitizeUserForClient(updatedUser),
+          token,
+          state: await buildStatePayload(db, options),
+        },
+        { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+      );
       return true;
     }
 
@@ -215,7 +470,11 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
     if (pathname === '/api/matches' && method === 'POST') {
       const body = await readJsonBody(req);
-      const result = await db.createMatch(body);
+      const authUser = await resolveAuthenticatedUser(req, db);
+      const result = await db.createMatch({
+        ...body,
+        addedBy: authUser ? { userId: authUser.id, name: authUser.name } : null,
+      });
       if (result.error) {
         sendJson(res, result.status, { error: result.error, code: result.code });
         return true;

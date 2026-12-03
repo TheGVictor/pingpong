@@ -169,6 +169,7 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
     localStorage: {
       getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
       setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k),
     },
   };
 
@@ -179,6 +180,9 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
     assert.equal(initial.storageMode, 'browser');
     assert.equal(initial.players.length, 7);
 
+    const auth = await browserRepo.enterAuth({ name: 'Harlen', email: 'harlen@local.test' });
+    assert.equal(auth.user.name, 'Harlen');
+
     const [p1, p2] = initial.players;
     const afterMatch = await browserRepo.createMatch({
       player1Id: p1.id,
@@ -188,6 +192,10 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
     });
     assert.equal(afterMatch.state.standings[0].championshipPoints, 3);
     assert.equal(afterMatch.state.matches.length, 1);
+    assert.equal(afterMatch.match.addedByName, 'Harlen');
+
+    const updated = await browserRepo.updateProfile({ name: 'Harlen M.', newPassword: 'abcd' });
+    assert.equal(updated.user.hasPassword, true);
 
     const created = await browserRepo.createPlayer({ name: 'Novo Local' });
     assert.equal(created.state.players.length, 8);

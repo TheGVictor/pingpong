@@ -38,6 +38,22 @@ function mapMatchRow(row) {
     notes: row.notes || '',
     playedAt: row.played_at,
     createdAt: row.created_at,
+    addedByUserId: row.created_by_user_id ?? null,
+    addedByName: row.created_by_name || '',
+  };
+}
+
+function mapUserRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.password_hash || '',
+    linkedPlayerId: row.linked_player_id ?? null,
+    photoUrl: row.photo_url || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -76,11 +92,24 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       notes TEXT NOT NULL DEFAULT '',
       played_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
+      created_by_user_id TEXT DEFAULT NULL,
+      created_by_name TEXT NOT NULL DEFAULT '',
       CHECK (player1_id != player2_id),
       CHECK (score1 >= 0 AND score2 >= 0 AND score1 != score2)
     );
 
     CREATE INDEX IF NOT EXISTS idx_matches_played_at ON matches(played_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL DEFAULT '',
+      linked_player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
+      photo_url TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
@@ -91,6 +120,14 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   const playerCols = db.prepare('PRAGMA table_info(players)').all();
   if (!playerCols.some((c) => c.name === 'photo_url')) {
     db.exec("ALTER TABLE players ADD COLUMN photo_url TEXT NOT NULL DEFAULT ''");
+  }
+
+  const matchCols = db.prepare('PRAGMA table_info(matches)').all();
+  if (!matchCols.some((c) => c.name === 'created_by_user_id')) {
+    db.exec('ALTER TABLE matches ADD COLUMN created_by_user_id TEXT DEFAULT NULL');
+  }
+  if (!matchCols.some((c) => c.name === 'created_by_name')) {
+    db.exec("ALTER TABLE matches ADD COLUMN created_by_name TEXT NOT NULL DEFAULT ''");
   }
 
   function getSetting(key) {
@@ -281,7 +318,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   function listMatches() {
     const rows = db
       .prepare(
-        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at FROM matches ORDER BY played_at DESC, id DESC',
+        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches ORDER BY played_at DESC, id DESC',
       )
       .all();
     return rows.map(mapMatchRow);
@@ -290,7 +327,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   function getMatchById(id) {
     const row = db
       .prepare(
-        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at FROM matches WHERE id = ?',
+        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches WHERE id = ?',
       )
       .get(Number(id));
     return mapMatchRow(row);
@@ -303,7 +340,15 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return parsed.toISOString();
   }
 
-  function createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt }) {
+  function createMatch({
+    player1Id,
+    player2Id,
+    score1,
+    score2,
+    notes = '',
+    playedAt,
+    addedBy = null,
+  }) {
     const settings = getSettings();
     const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
     if (!validation.valid) {
@@ -323,10 +368,12 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
     const cleanNotes = String(notes ?? '').trim().slice(0, 120);
     const now = new Date().toISOString();
+    const createdByUserId = addedBy?.userId != null ? String(addedBy.userId) : null;
+    const createdByName = addedBy?.name ? normalizeName(addedBy.name) : '';
 
     const info = db
       .prepare(
-        'INSERT INTO matches (player1_id, player2_id, score1, score2, notes, played_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO matches (player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         p1.id,
@@ -336,6 +383,8 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         cleanNotes,
         normalizedPlayedAt,
         now,
+        createdByUserId,
+        createdByName,
       );
 
     bumpRevision();
@@ -426,7 +475,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       'INSERT INTO players (id, name, nickname, color, photo_url, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     );
     const insertMatch = db.prepare(
-      'INSERT INTO matches (id, player1_id, player2_id, score1, score2, notes, played_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO matches (id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
 
     const validIds = new Set();
@@ -477,6 +526,8 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
           String(m.notes ?? '').trim().slice(0, 120),
           playedAt,
           m.createdAt || new Date().toISOString(),
+          m.addedByUserId != null ? String(m.addedByUserId) : null,
+          normalizeName(m.addedByName || ''),
         );
         importedMatches += 1;
       });
@@ -491,6 +542,59 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     }
 
     return { importedPlayers, importedMatches };
+  }
+
+  function getUserByEmail(email) {
+    const cleanEmail = String(email ?? '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    const row = db
+      .prepare(
+        'SELECT id, name, email, password_hash, linked_player_id, photo_url, created_at, updated_at FROM users WHERE email = ?',
+      )
+      .get(cleanEmail);
+    return mapUserRow(row);
+  }
+
+  function upsertUser(userData, prevEmail = null) {
+    const cleanEmail = String(userData.email || '').trim().toLowerCase();
+    const cleanName = normalizeName(userData.name);
+    const now = new Date().toISOString();
+    const existing = getUserByEmail(prevEmail || cleanEmail);
+
+    if (existing) {
+      db.prepare(
+        'UPDATE users SET name = ?, email = ?, password_hash = ?, linked_player_id = ?, photo_url = ?, updated_at = ? WHERE id = ?',
+      ).run(
+        cleanName,
+        cleanEmail,
+        userData.passwordHash !== undefined ? userData.passwordHash : existing.passwordHash,
+        userData.linkedPlayerId !== undefined ? userData.linkedPlayerId : existing.linkedPlayerId,
+        userData.photoUrl !== undefined ? userData.photoUrl : existing.photoUrl,
+        now,
+        existing.id,
+      );
+      return getUserByEmail(cleanEmail);
+    }
+
+    const info = db
+      .prepare(
+        'INSERT INTO users (name, email, password_hash, linked_player_id, photo_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        cleanName,
+        cleanEmail,
+        userData.passwordHash || '',
+        userData.linkedPlayerId ?? null,
+        userData.photoUrl || '',
+        userData.createdAt || now,
+        now,
+      );
+    const row = db
+      .prepare(
+        'SELECT id, name, email, password_hash, linked_player_id, photo_url, created_at, updated_at FROM users WHERE id = ?',
+      )
+      .get(info.lastInsertRowid);
+    return mapUserRow(row);
   }
 
   function close() {
@@ -514,6 +618,8 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     deleteMatch,
     resetMatches,
     importSnapshot,
+    getUserByEmail,
+    upsertUser,
     close,
   };
 }

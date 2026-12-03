@@ -1332,6 +1332,19 @@ button {
 }
 
 /* Modals / Mobile Bottom Sheets */
+html.modal-open,
+body.modal-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body.modal-open {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: 100%;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1341,6 +1354,11 @@ button {
   align-items: flex-end;
   justify-content: center;
   backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
+}
+
+.modal-backdrop-top {
+  z-index: 75;
 }
 
 .modal-backdrop[hidden] {
@@ -1389,6 +1407,8 @@ button {
 .modal-body {
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2171,4 +2191,124 @@ button {
   .live-dot {
     animation: none;
   }
+}
+
+/* Profile Avatar Edit Triggers, Match Attribution & Photo Cropper */
+.profile-header-btn {
+  padding: 0;
+  overflow: hidden;
+}
+
+.profile-header-btn .avatar {
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.avatar-edit-trigger {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.avatar-cam-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #ffffff;
+  border: 2px solid var(--surface);
+  font-size: 0.72rem;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.history-avatar-hint {
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.history-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.history-photo-actions[hidden] {
+  display: none;
+}
+
+.history-match-sub {
+  white-space: normal;
+}
+
+.history-match-added {
+  margin-top: 2px;
+  font-size: 0.71rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+.cropper-stage-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.cropper-canvas {
+  border-radius: var(--radius-md);
+  touch-action: none;
+  cursor: grab;
+  box-shadow: var(--shadow-md);
+}
+
+.cropper-canvas:active {
+  cursor: grabbing;
+}
+
+.cropper-help {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.cropper-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cropper-step-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  font-size: 1.05rem;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.cropper-slider {
+  flex: 1;
+  accent-color: var(--primary);
 }

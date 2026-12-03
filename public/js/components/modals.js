@@ -1,55 +1,17 @@
 import { api } from '../api.js';
 import {
   AVATAR_COLORS,
-  compressAvatarFile,
   escapeHtml,
   evaluateMatchPreview,
+  formatAddedTimestamp,
   formatDateTime,
   formatDiff,
+  getFirstName,
   getShortName,
   renderAvatar,
 } from '../format.js';
-
-function createModalHost(modalRoot, title, bodyHtml, { onClose } = {}) {
-  if (typeof modalRoot._cleanupKeydown === 'function') {
-    modalRoot._cleanupKeydown();
-    modalRoot._cleanupKeydown = null;
-  }
-
-  modalRoot.innerHTML = `
-    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title-el">
-      <div class="modal-header">
-        <h2 id="modal-title-el" class="modal-title">${escapeHtml(title)}</h2>
-        <button type="button" class="icon-btn" id="modal-close-btn" aria-label="Fechar">✕</button>
-      </div>
-      <div class="modal-body">${bodyHtml}</div>
-    </div>
-  `;
-  modalRoot.hidden = false;
-
-  const onKeyDown = (event) => {
-    if (event.key === 'Escape') close();
-  };
-
-  const close = () => {
-    modalRoot.hidden = true;
-    modalRoot.innerHTML = '';
-    if (typeof modalRoot._cleanupKeydown === 'function') {
-      modalRoot._cleanupKeydown();
-      modalRoot._cleanupKeydown = null;
-    }
-    onClose?.();
-  };
-
-  modalRoot._cleanupKeydown = () => document.removeEventListener('keydown', onKeyDown);
-  document.addEventListener('keydown', onKeyDown);
-  modalRoot.querySelector('#modal-close-btn').addEventListener('click', close);
-  modalRoot.onclick = (event) => {
-    if (event.target === modalRoot) close();
-  };
-
-  return { close };
-}
+import { createModalHost } from './modalHost.js';
+import { openPhotoCropModal } from './photoCropper.js';
 
 function toLocalDateTimeValue(iso) {
   const date = iso ? new Date(iso) : new Date();
@@ -440,6 +402,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
 export function openPlayerModal({
   modalRoot,
+  cropModalRoot,
   player = null,
   state,
   onSuccess,
@@ -457,12 +420,23 @@ export function openPlayerModal({
     `
       <form id="player-form" style="display:flex;flex-direction:column;gap:14px;">
         <div class="photo-upload-row">
-          <div id="player-photo-preview"></div>
+          <label for="player-photo-file" class="avatar-edit-trigger" title="Escolher e dimensionar foto">
+            <span id="player-photo-preview"></span>
+            <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+          </label>
           <div class="photo-upload-actions">
             <label for="player-photo-file" class="btn btn-sm btn-secondary">
               Escolher foto
             </label>
             <input type="file" id="player-photo-file" accept="image/*" hidden />
+            <button
+              type="button"
+              id="resize-photo-btn"
+              class="btn btn-sm btn-secondary"
+              style="${photoUrl ? '' : 'display:none;'}"
+            >
+              Dimensionar
+            </button>
             <button
               type="button"
               id="remove-photo-btn"
@@ -573,6 +547,7 @@ export function openPlayerModal({
 
   const previewEl = modalRoot.querySelector('#player-photo-preview');
   const fileInput = modalRoot.querySelector('#player-photo-file');
+  const resizePhotoBtn = modalRoot.querySelector('#resize-photo-btn');
   const removePhotoBtn = modalRoot.querySelector('#remove-photo-btn');
   const photoUrlInput = modalRoot.querySelector('#player-photo-url');
   const nameInput = modalRoot.querySelector('#player-name-input');
@@ -589,22 +564,35 @@ export function openPlayerModal({
       },
       'avatar-xl',
     );
+    resizePhotoBtn.style.display = photoUrl ? '' : 'none';
     removePhotoBtn.style.display = photoUrl ? '' : 'none';
   };
 
   syncPreview();
   nameInput.addEventListener('input', syncPreview);
 
-  fileInput.addEventListener('change', async () => {
+  const openCropWithSource = (src) => {
+    openPhotoCropModal({
+      modalRoot: cropModalRoot || modalRoot,
+      source: src,
+      onToast,
+      onConfirm: (croppedDataUrl) => {
+        photoUrl = croppedDataUrl;
+        photoUrlInput.value = '';
+        syncPreview();
+      },
+    });
+  };
+
+  fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
+    fileInput.value = '';
     if (!file) return;
-    try {
-      photoUrl = await compressAvatarFile(file, 240);
-      photoUrlInput.value = '';
-      syncPreview();
-    } catch (error) {
-      onToast(error.message, true);
-    }
+    openCropWithSource(file);
+  });
+
+  resizePhotoBtn.addEventListener('click', () => {
+    if (photoUrl) openCropWithSource(photoUrl);
   });
 
   photoUrlInput.addEventListener('input', () => {
@@ -743,6 +731,7 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
  */
 export function openPlayerHistoryModal({
   modalRoot,
+  cropModalRoot,
   playerId,
   state,
   initialOpponentFilter = '',
@@ -750,6 +739,8 @@ export function openPlayerHistoryModal({
   onEditPlayer,
   onEditMatch,
   onDeleteMatch,
+  onPhotoUpdated,
+  onToast,
   onClose,
 }) {
   const player = state.players.find((p) => p.id === playerId);
@@ -777,19 +768,47 @@ export function openPlayerHistoryModal({
     ? String(initialOpponentFilter)
     : '';
 
+  const avatarTriggerHtml = player.photoUrl
+    ? `
+      <button type="button" id="history-avatar-toggle-btn" class="avatar-edit-trigger" title="Alterar ou redimensionar foto">
+        ${renderAvatar(player, 'avatar-xl')}
+        <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+      </button>
+    `
+    : `
+      <label for="history-avatar-file" class="avatar-edit-trigger" title="Adicionar e redimensionar foto">
+        ${renderAvatar(player, 'avatar-xl')}
+        <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+      </label>
+    `;
+
   const { close } = createModalHost(
     modalRoot,
     'Perfil e Histórico',
     `
       <div class="profile-modal-hero">
-        ${renderAvatar(player, 'avatar-xl')}
+        ${avatarTriggerHtml}
+        <input type="file" id="history-avatar-file" accept="image/*" hidden />
         <div class="profile-modal-title">
           <div class="profile-modal-name">${escapeHtml(player.name)}</div>
           <div class="profile-modal-meta">
             ${player.nickname ? `"${escapeHtml(player.nickname)}" • ` : ''}
             ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
           </div>
+          <div class="history-avatar-hint">Toque na foto para editar e dimensionar</div>
         </div>
+      </div>
+
+      <div id="history-photo-actions" class="history-photo-actions" hidden>
+        <label for="history-avatar-file" class="btn btn-sm btn-secondary">Trocar foto</label>
+        ${
+          player.photoUrl
+            ? `
+              <button type="button" id="history-resize-photo-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
+              <button type="button" id="history-remove-photo-btn" class="btn btn-sm btn-danger-outline">Remover</button>
+            `
+            : ''
+        }
       </div>
 
       <div class="kpi-strip">
@@ -868,6 +887,13 @@ export function openPlayerHistoryModal({
           photoUrl: isP1 ? m.player2PhotoUrl : m.player1PhotoUrl,
         };
         const won = myScore > oppScore;
+        const authorName = m.addedByName ? getFirstName(m.addedByName) : '';
+        const addedStamp = formatAddedTimestamp(m.createdAt || m.playedAt);
+        const addedLine = authorName
+          ? `Adicionado por ${authorName}, ${addedStamp}`
+          : addedStamp
+            ? `Adicionado ${addedStamp}`
+            : '';
 
         return `
           <div class="history-match-row">
@@ -880,6 +906,7 @@ export function openPlayerHistoryModal({
                   • ${escapeHtml(formatDateTime(m.playedAt))}
                   ${m.notes ? `• ${escapeHtml(m.notes)}` : ''}
                 </div>
+                ${addedLine ? `<div class="history-match-added">${escapeHtml(addedLine)}</div>` : ''}
               </div>
             </div>
 
@@ -942,6 +969,57 @@ export function openPlayerHistoryModal({
       opponentFilter = filterSelect.value;
       renderMatchesList();
     });
+  }
+
+  const historyAvatarFile = modalRoot.querySelector('#history-avatar-file');
+  const historyPhotoActions = modalRoot.querySelector('#history-photo-actions');
+  const historyAvatarToggle = modalRoot.querySelector('#history-avatar-toggle-btn');
+
+  if (historyAvatarToggle && historyPhotoActions) {
+    historyAvatarToggle.addEventListener('click', () => {
+      historyPhotoActions.hidden = !historyPhotoActions.hidden;
+    });
+  }
+
+  const saveCroppedPlayerPhoto = async (nextPhotoUrl) => {
+    try {
+      const res = await api.updatePlayer(player.id, { photoUrl: nextPhotoUrl });
+      onToast?.(nextPhotoUrl ? 'Foto atualizada!' : 'Foto removida.');
+      onPhotoUpdated?.(res.state, opponentFilter);
+    } catch (error) {
+      onToast?.(error.message, true);
+    }
+  };
+
+  if (historyAvatarFile) {
+    historyAvatarFile.addEventListener('change', () => {
+      const file = historyAvatarFile.files?.[0];
+      historyAvatarFile.value = '';
+      if (!file) return;
+      openPhotoCropModal({
+        modalRoot: cropModalRoot || modalRoot,
+        source: file,
+        onToast,
+        onConfirm: saveCroppedPlayerPhoto,
+      });
+    });
+  }
+
+  const historyResizeBtn = modalRoot.querySelector('#history-resize-photo-btn');
+  if (historyResizeBtn && player.photoUrl) {
+    historyResizeBtn.addEventListener('click', () => {
+      openPhotoCropModal({
+        modalRoot: cropModalRoot || modalRoot,
+        source: player.photoUrl,
+        onToast,
+        onConfirm: saveCroppedPlayerPhoto,
+      });
+    });
+  }
+
+  const historyRemoveBtn = modalRoot.querySelector('#history-remove-photo-btn');
+  if (historyRemoveBtn) {
+    historyRemoveBtn.addEventListener('click', () => saveCroppedPlayerPhoto(''));
   }
 
   modalRoot.querySelector('#profile-new-match-btn').addEventListener('click', () => {

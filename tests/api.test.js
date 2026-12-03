@@ -351,3 +351,73 @@ test('supports lightweight ?rev= sync checks and real-time SSE stream on local s
     await ctx.close();
   }
 });
+
+test('supports name/email entry, profile editing with password, and match creator attribution', async () => {
+  const ctx = await startTestServer();
+  try {
+    const enterRes = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Harlen', email: 'harlen@pingpong.com' }),
+    });
+    assert.equal(enterRes.status, 201);
+    assert.equal(enterRes.body.isNew, true);
+    assert.equal(enterRes.body.user.name, 'Harlen');
+    assert.equal(enterRes.body.user.hasPassword, false);
+    const harlenPlayer = enterRes.body.state.players.find((p) => p.name === 'Harlen Mendes');
+    assert.equal(enterRes.body.user.linkedPlayerId, harlenPlayer.id);
+    const token = enterRes.body.token;
+
+    // Create match while authenticated -> stamps addedByName
+    const gabriel = enterRes.body.state.players.find((p) => p.name === 'Gabriel Sancinetti');
+    const createdMatch = await apiFetch(ctx.baseUrl, '/api/matches', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ player1Id: harlenPlayer.id, player2Id: gabriel.id, score1: 7, score2: 4 }),
+    });
+    assert.equal(createdMatch.status, 201);
+    assert.equal(createdMatch.body.match.addedByName, 'Harlen');
+    assert.equal(createdMatch.body.state.matches[0].addedByName, 'Harlen');
+
+    // Edit profile: update name and define a password
+    const editRes = await apiFetch(ctx.baseUrl, '/api/auth/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        name: 'Harlen Silva',
+        newPassword: 'secret123',
+        syncPlayerProfile: true,
+      }),
+    });
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.body.user.name, 'Harlen Silva');
+    assert.equal(editRes.body.user.hasPassword, true);
+    assert.equal(
+      editRes.body.state.players.some((p) => p.id === harlenPlayer.id && p.name === 'Harlen Silva'),
+      true,
+    );
+
+    // Re-entering without password is rejected with requiresPassword
+    const missingPass = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'harlen@pingpong.com' }),
+    });
+    assert.equal(missingPass.status, 401);
+    assert.equal(missingPass.body.requiresPassword, true);
+
+    // Re-entering with valid password succeeds
+    const validLogin = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'harlen@pingpong.com', password: 'secret123' }),
+    });
+    assert.equal(validLogin.status, 200);
+    assert.equal(validLogin.body.isNew, false);
+    assert.equal(validLogin.body.user.name, 'Harlen Silva');
+
+    // Format helper matches Portuguese timestamp expectation
+    const { formatAddedTimestamp } = await import('../public/js/format.js');
+    const formatted = formatAddedTimestamp('2026-12-03T10:35:00');
+    assert.match(formatted, /^às \d{2}h\d{2}min, \d{2}\/\d{2}$/);
+  } finally {
+    await ctx.close();
+  }
+});

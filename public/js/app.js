@@ -1,5 +1,9 @@
 import { api } from './api.js';
 import {
+  openAuthEntryModal,
+  openMyProfileModal,
+} from './components/authModals.js';
+import {
   createFlashCardsController,
   createMarqueeController,
 } from './components/liveFeed.js';
@@ -15,21 +19,60 @@ import {
 } from './components/modals.js';
 import { renderProfilesView } from './components/profilesView.js';
 import { generateChampionshipFacts } from './facts.js';
-import { escapeHtml, getShortName } from './format.js';
+import { escapeHtml, getShortName, renderAvatar } from './format.js';
 import { createRealtimeSync } from './realtimeSync.js';
 
 const mainContent = document.getElementById('main-content');
 const marqueeSlot = document.getElementById('live-marquee-slot');
 const flashcardsSlot = document.getElementById('flashcards-slot');
 const modalRoot = document.getElementById('modal-root');
+const cropModalRoot = document.getElementById('crop-modal-root');
 const toastRoot = document.getElementById('toast-root');
 const headerTitle = document.getElementById('header-title');
 const rulesBadgeBtn = document.getElementById('rules-badge-btn');
+const myProfileBtn = document.getElementById('open-my-profile-btn');
 
 let appState = null;
+let currentUser = null;
 let currentFacts = [];
 let activeModal = null;
 let lastSyncStatus = null;
+
+function renderUserProfileButton() {
+  if (!myProfileBtn) return;
+  if (!currentUser) {
+    myProfileBtn.title = 'Entrar / Meu Perfil';
+    myProfileBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
+        <circle cx="12" cy="7" r="4"/>
+      </svg>
+    `;
+    return;
+  }
+
+  const linkedPlayer = appState?.players?.find((p) => p.id === Number(currentUser.linkedPlayerId));
+  const photoUrl = currentUser.photoUrl || linkedPlayer?.photoUrl || '';
+  const color = linkedPlayer?.color || '#f97316';
+
+  myProfileBtn.title = `Meu Perfil (${currentUser.name})`;
+  myProfileBtn.innerHTML = renderAvatar(
+    { name: currentUser.name, color, photoUrl },
+    'avatar-sm',
+  );
+}
+
+function syncUserWithPlayers(players = []) {
+  if (!currentUser || !currentUser.linkedPlayerId) {
+    renderUserProfileButton();
+    return;
+  }
+  const linked = players.find((p) => p.id === Number(currentUser.linkedPlayerId));
+  if (linked && linked.photoUrl && linked.photoUrl !== currentUser.photoUrl) {
+    currentUser = { ...currentUser, photoUrl: linked.photoUrl };
+  }
+  renderUserProfileButton();
+}
 
 function showToast(message, isError = false) {
   const el = document.createElement('div');
@@ -115,9 +158,7 @@ function refreshOpenDisplayModal() {
       const currentFilter = modalRoot.querySelector('#history-opp-filter')?.value || '';
       handleOpenPlayerHistory(activeModal.playerId, currentFilter);
     } else {
-      activeModal = null;
-      modalRoot.hidden = true;
-      modalRoot.innerHTML = '';
+      modalRoot.querySelector('#modal-close-btn')?.click();
     }
   } else if (activeModal.type === 'facts') {
     handleOpenAllFacts(currentFacts);
@@ -128,6 +169,7 @@ function handleRemoteState(nextState, { fromRemote } = {}) {
   const prevState = appState;
   const prevMatchCount = prevState?.matches?.length ?? 0;
   appState = nextState;
+  syncUserWithPlayers(nextState?.players || []);
   renderApp({ jumpToFresh: (nextState?.matches?.length ?? 0) > prevMatchCount });
   refreshOpenDisplayModal();
 
@@ -219,10 +261,12 @@ function handleOpenPlayerModal(player = null, returnToPlayerId = null) {
   activeModal = marker;
   openPlayerModal({
     modalRoot,
+    cropModalRoot,
     player,
     state: appState,
     onSuccess: (nextState) => {
       applyNewState(nextState, { isLocalMutation: true });
+      syncUserWithPlayers(nextState?.players || []);
       if (returnToPlayerId && nextState.players.some((p) => p.id === returnToPlayerId)) {
         handleOpenPlayerHistory(returnToPlayerId);
       }
@@ -249,12 +293,18 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
   activeModal = marker;
   openPlayerHistoryModal({
     modalRoot,
+    cropModalRoot,
     playerId,
     state: appState,
     initialOpponentFilter,
     onPlayWithPlayer: (p1Id) => handleOpenMatchModal({ player1Id: p1Id }, playerId),
     onEditPlayer: (player) => handleOpenPlayerModal(player, playerId),
     onEditMatch: (match) => handleOpenMatchModal({ match }, playerId),
+    onPhotoUpdated: (nextState, filterVal) => {
+      applyNewState(nextState, { isLocalMutation: true });
+      syncUserWithPlayers(nextState?.players || []);
+      handleOpenPlayerHistory(playerId, filterVal);
+    },
     onDeleteMatch: (match) => {
       const confirmMarker = { type: 'form' };
       activeModal = confirmMarker;
@@ -269,6 +319,54 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
         onClose: () => clearModalStateIfCurrent(confirmMarker),
       });
     },
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+function handleOpenAuthEntry() {
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openAuthEntryModal({
+    modalRoot,
+    onSuccess: (res) => {
+      clearModalStateIfCurrent(marker);
+      currentUser = res.user;
+      if (res.state) {
+        applyNewState(res.state, { isLocalMutation: false });
+      }
+      renderUserProfileButton();
+    },
+    onToast: showToast,
+  });
+}
+
+function handleOpenMyProfile() {
+  if (!appState) return;
+  if (!currentUser) {
+    handleOpenAuthEntry();
+    return;
+  }
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openMyProfileModal({
+    modalRoot,
+    cropModalRoot,
+    user: currentUser,
+    state: appState,
+    onUserUpdated: (res) => {
+      currentUser = res.user;
+      if (res.state) {
+        applyNewState(res.state, { isLocalMutation: true });
+      }
+      renderUserProfileButton();
+    },
+    onLogout: () => {
+      currentUser = null;
+      renderUserProfileButton();
+      handleOpenAuthEntry();
+    },
+    onToast: showToast,
     onClose: () => clearModalStateIfCurrent(marker),
   });
 }
@@ -276,6 +374,9 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
 document.getElementById('mobile-fab-match').addEventListener('click', () => handleOpenMatchModal());
 document.getElementById('desktop-new-match-btn').addEventListener('click', () => handleOpenMatchModal());
 document.getElementById('open-standings-btn').addEventListener('click', handleOpenStandings);
+if (myProfileBtn) {
+  myProfileBtn.addEventListener('click', handleOpenMyProfile);
+}
 
 const openSettings = () => {
   if (!appState) return;
@@ -297,8 +398,16 @@ rulesBadgeBtn.addEventListener('click', openSettings);
 async function bootstrap() {
   try {
     appState = await api.getState();
+    const authRes = await api.getAuthMe().catch(() => ({ user: null }));
+    currentUser = authRes?.user || null;
+
     renderApp();
+    syncUserWithPlayers(appState?.players || []);
     realtimeSync.start(appState.realtime || null);
+
+    if (!currentUser) {
+      handleOpenAuthEntry();
+    }
 
     if (
       appState.storageMode === 'browser' &&

@@ -381,7 +381,7 @@ export function computeStateRevision({ settings = DEFAULT_SETTINGS, players = []
     .sort((a, b) => a.id - b.id)
     .map(
       (m) =>
-        `${m.id}:${m.player1Id}-${m.player2Id}:${m.score1}x${m.score2}:${m.playedAt}:${m.notes || ''}`,
+        `${m.id}:${m.player1Id}-${m.player2Id}:${m.score1}x${m.score2}:${m.playedAt}:${m.notes || ''}:${m.addedByName || ''}`,
     )
     .join('|');
 
@@ -415,6 +415,8 @@ export function buildChampionshipSnapshot({
         player2Color: p2?.color ?? '#64748b',
         player2PhotoUrl: p2?.photoUrl ?? '',
         winnerId: m.score1 > m.score2 ? m.player1Id : m.player2Id,
+        addedByUserId: m.addedByUserId ?? null,
+        addedByName: m.addedByName || '',
       };
     });
 

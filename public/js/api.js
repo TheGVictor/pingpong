@@ -1,12 +1,37 @@
 import { createBrowserStore } from './browserRepo.js';
 
+const TOKEN_STORAGE_KEY = 'pingpong:session_token:v1';
+
 let useBrowserFallback = false;
 let serverDiagnostics = null;
 const browserStore = createBrowserStore();
 
+function readStoredToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveStoredToken(token) {
+  try {
+    if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
 async function requestJson(url, options = {}) {
+  const token = readStoredToken();
   const response = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
     ...options,
   });
 
@@ -28,6 +53,8 @@ async function requestJson(url, options = {}) {
     const error = new Error(data.error || `Erro ao comunicar com o servidor (${response.status}).`);
     error.status = response.status;
     error.code = data.code;
+    error.requiresPassword = Boolean(data.requiresPassword);
+    error.accountName = data.accountName || '';
     throw error;
   }
   return data;
@@ -127,4 +154,33 @@ export const api = {
           method: 'POST',
           body: JSON.stringify(snapshot),
         }),
+
+  getAuthMe: () =>
+    useBrowserFallback ? browserStore.getAuthMe() : requestJson('/api/auth/me'),
+
+  enterAuth: async (payload) => {
+    if (useBrowserFallback) return browserStore.enterAuth(payload);
+    const data = await requestJson('/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (data?.token) saveStoredToken(data.token);
+    return data;
+  },
+
+  updateProfile: async (payload) => {
+    if (useBrowserFallback) return browserStore.updateProfile(payload);
+    const data = await requestJson('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    if (data?.token) saveStoredToken(data.token);
+    return data;
+  },
+
+  logout: async () => {
+    saveStoredToken('');
+    if (useBrowserFallback) return browserStore.logout();
+    return requestJson('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+  },
 };

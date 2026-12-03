@@ -50,6 +50,26 @@ export function formatDateTime(isoString) {
   }).format(date);
 }
 
+export function formatAddedTimestamp(isoString) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  const dd = pad(date.getDate());
+  const mo = pad(date.getMonth() + 1);
+  return `às ${hh}h${mm}min, ${dd}/${mo}`;
+}
+
+export function getFirstName(name) {
+  const parts = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return parts[0] || '';
+}
+
 export function formatDiff(diff) {
   if (diff > 0) return `+${diff}`;
   return String(diff);

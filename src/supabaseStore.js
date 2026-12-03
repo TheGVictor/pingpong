@@ -21,8 +21,9 @@ function mapPlayerRow(row) {
   };
 }
 
-function mapMatchRow(row) {
+function mapMatchRow(row, attrMap = null) {
   if (!row) return null;
+  const attr = attrMap?.[String(row.id)] || null;
   return {
     id: Number(row.id),
     player1Id: Number(row.player1_id),
@@ -32,6 +33,8 @@ function mapMatchRow(row) {
     notes: row.notes || '',
     playedAt: row.played_at,
     createdAt: row.created_at,
+    addedByUserId: attr?.userId ?? null,
+    addedByName: attr?.name || '',
   };
 }
 
@@ -434,6 +437,34 @@ export function createSupabaseStore({ url, key }) {
     }
   }
 
+  async function getMatchAttributionMap() {
+    try {
+      const rows = await restRequest('/settings?key=eq.match_attribution&select=value&limit=1');
+      if (Array.isArray(rows) && rows[0]?.value && typeof rows[0].value === 'object') {
+        return rows[0].value;
+      }
+    } catch {
+      // Optional metadata; ignore gracefully on mocks or legacy rows.
+    }
+    return {};
+  }
+
+  async function saveMatchAttributionMap(map) {
+    try {
+      await restRequest('/settings?on_conflict=key', {
+        method: 'POST',
+        prefer: 'resolution=merge-duplicates,return=minimal',
+        body: {
+          key: 'match_attribution',
+          value: map,
+          updated_at: new Date().toISOString(),
+        },
+      });
+    } catch {
+      // Non-fatal metadata write.
+    }
+  }
+
   async function deletePlayer(id) {
     const player = await getPlayerById(id);
     if (!player) {
@@ -449,26 +480,53 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+
+    if (removedMatches > 0) {
+      const attrMap = await getMatchAttributionMap();
+      let changed = false;
+      for (const rel of related) {
+        if (attrMap[String(rel.id)]) {
+          delete attrMap[String(rel.id)];
+          changed = true;
+        }
+      }
+      if (changed) await saveMatchAttributionMap(attrMap);
+    }
+
     await touchRevision();
 
     return { deleted: player, removedMatches };
   }
 
   async function listMatches() {
-    const rows = await restRequest(
-      '/matches?select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
-    );
-    return (rows || []).map(mapMatchRow);
+    const [rows, attrMap] = await Promise.all([
+      restRequest(
+        '/matches?select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
+      ),
+      getMatchAttributionMap(),
+    ]);
+    return (rows || []).map((row) => mapMatchRow(row, attrMap));
   }
 
   async function getMatchById(id) {
-    const rows = await restRequest(
-      `/matches?id=eq.${Number(id)}&select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&limit=1`,
-    );
-    return rows && rows.length > 0 ? mapMatchRow(rows[0]) : null;
+    const [rows, attrMap] = await Promise.all([
+      restRequest(
+        `/matches?id=eq.${Number(id)}&select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&limit=1`,
+      ),
+      getMatchAttributionMap(),
+    ]);
+    return rows && rows.length > 0 ? mapMatchRow(rows[0], attrMap) : null;
   }
 
-  async function createMatch({ player1Id, player2Id, score1, score2, notes = '', playedAt }) {
+  async function createMatch({
+    player1Id,
+    player2Id,
+    score1,
+    score2,
+    notes = '',
+    playedAt,
+    addedBy = null,
+  }) {
     const settings = await getSettings();
     const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
     if (!validation.valid) {
@@ -497,9 +555,21 @@ export function createSupabaseStore({ url, key }) {
         played_at: normalizedPlayedAt,
       },
     });
+    const inserted = rows[0];
+
+    let attrMap = null;
+    if (addedBy?.name) {
+      attrMap = await getMatchAttributionMap();
+      attrMap[String(inserted.id)] = {
+        userId: addedBy.userId ?? null,
+        name: normalizeName(addedBy.name),
+      };
+      await saveMatchAttributionMap(attrMap);
+    }
+
     await touchRevision();
 
-    return { match: mapMatchRow(rows[0]) };
+    return { match: mapMatchRow(inserted, attrMap) };
   }
 
   async function updateMatch(id, patch) {
@@ -542,21 +612,24 @@ export function createSupabaseStore({ url, key }) {
     const nextNotes =
       patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
 
-    const rows = await restRequest(`/matches?id=eq.${current.id}`, {
-      method: 'PATCH',
-      prefer: 'return=representation',
-      body: {
-        player1_id: p1.id,
-        player2_id: p2.id,
-        score1: validation.score1,
-        score2: validation.score2,
-        notes: nextNotes,
-        played_at: normalizedPlayedAt,
-      },
-    });
+    const [rows, attrMap] = await Promise.all([
+      restRequest(`/matches?id=eq.${current.id}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: {
+          player1_id: p1.id,
+          player2_id: p2.id,
+          score1: validation.score1,
+          score2: validation.score2,
+          notes: nextNotes,
+          played_at: normalizedPlayedAt,
+        },
+      }),
+      getMatchAttributionMap(),
+    ]);
     await touchRevision();
 
-    return { match: mapMatchRow(rows[0]) };
+    return { match: mapMatchRow(rows[0], attrMap) };
   }
 
   async function deleteMatch(id) {
@@ -569,6 +642,13 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+
+    const attrMap = await getMatchAttributionMap();
+    if (attrMap[String(current.id)]) {
+      delete attrMap[String(current.id)];
+      await saveMatchAttributionMap(attrMap);
+    }
+
     await touchRevision();
 
     return { deleted: current };
@@ -579,6 +659,7 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+    await saveMatchAttributionMap({});
     await touchRevision();
     return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
   }
@@ -669,9 +750,53 @@ export function createSupabaseStore({ url, key }) {
       importedMatches = insertedMatches.length;
     }
 
+    await saveMatchAttributionMap({});
     await updateSettings(checkedSettings.settings);
 
     return { importedPlayers, importedMatches };
+  }
+
+  async function getUserByEmail(email) {
+    const cleanEmail = String(email ?? '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    const rows = await restRequest(
+      `/settings?key=eq.${encodeURIComponent(`auth_user:${cleanEmail}`)}&select=value&limit=1`,
+    );
+    return Array.isArray(rows) && rows[0]?.value ? rows[0].value : null;
+  }
+
+  async function upsertUser(userData, prevEmail = null) {
+    const cleanEmail = String(userData.email || '').trim().toLowerCase();
+    const now = new Date().toISOString();
+    const nextUser = {
+      id: userData.id || `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: normalizeName(userData.name),
+      email: cleanEmail,
+      passwordHash: userData.passwordHash || '',
+      linkedPlayerId: userData.linkedPlayerId ?? null,
+      photoUrl: userData.photoUrl || '',
+      createdAt: userData.createdAt || now,
+      updatedAt: now,
+    };
+
+    await restRequest('/settings?on_conflict=key', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=minimal',
+      body: {
+        key: `auth_user:${cleanEmail}`,
+        value: nextUser,
+        updated_at: now,
+      },
+    });
+
+    if (prevEmail && String(prevEmail).trim().toLowerCase() !== cleanEmail) {
+      await restRequest(
+        `/settings?key=eq.${encodeURIComponent(`auth_user:${String(prevEmail).trim().toLowerCase()}`)}`,
+        { method: 'DELETE' },
+      ).catch(() => {});
+    }
+
+    return nextUser;
   }
 
   return {
@@ -692,5 +817,7 @@ export function createSupabaseStore({ url, key }) {
     deleteMatch,
     resetMatches,
     importSnapshot,
+    getUserByEmail,
+    upsertUser,
   };
 }

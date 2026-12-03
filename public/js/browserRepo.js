@@ -1,7 +1,21 @@
-import { buildChampionshipSnapshot } from './domain.js';
+import { buildChampionshipSnapshot, normalizeName, sanitizePhotoUrl } from './domain.js';
 import { createJsonStateStore } from './jsonStore.js';
 
 const STORAGE_KEY = 'pingpong:championship:v1';
+const LOCAL_USER_EMAIL_KEY = 'pingpong:local_user_email:v1';
+
+async function hashLocalPassword(password) {
+  const raw = String(password || '');
+  if (!raw) return '';
+  if (globalThis.crypto?.subtle) {
+    const bytes = new TextEncoder().encode(`pingpong-local:${raw}`);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `local:${raw}`;
+}
 
 export function createBrowserStore() {
   const repo = createJsonStateStore({
@@ -18,6 +32,37 @@ export function createBrowserStore() {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
     },
   });
+
+  function sanitizeUser(user) {
+    if (!user) return null;
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      hasPassword: Boolean(user.passwordHash),
+      linkedPlayerId: user.linkedPlayerId ?? null,
+      photoUrl: user.photoUrl || '',
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
+  }
+
+  function getSavedEmail() {
+    try {
+      return window.localStorage.getItem(LOCAL_USER_EMAIL_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function setSavedEmail(email) {
+    try {
+      if (email) window.localStorage.setItem(LOCAL_USER_EMAIL_KEY, email);
+      else window.localStorage.removeItem(LOCAL_USER_EMAIL_KEY);
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
 
   async function buildState() {
     const [settings, players, matches] = await Promise.all([
@@ -43,8 +88,176 @@ export function createBrowserStore() {
     return result;
   }
 
+  async function getAuthMe() {
+    const email = getSavedEmail();
+    if (!email) return { user: null };
+    const user = await repo.getUserByEmail(email);
+    return { user: sanitizeUser(user) };
+  }
+
+  async function enterAuth({ name = '', email = '', password = '' }) {
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      const err = new Error('Informe um e-mail válido.');
+      err.status = 400;
+      throw err;
+    }
+
+    const existing = await repo.getUserByEmail(cleanEmail);
+    if (existing) {
+      if (existing.passwordHash) {
+        const hashed = await hashLocalPassword(password);
+        if (!password || hashed !== existing.passwordHash) {
+          const err = new Error(
+            !password
+              ? `Olá, ${existing.name}! Essa conta já tem senha — digite sua senha para entrar.`
+              : 'Senha incorreta para este e-mail.',
+          );
+          err.status = 401;
+          err.requiresPassword = true;
+          throw err;
+        }
+      }
+      setSavedEmail(existing.email);
+      return { user: sanitizeUser(existing), isNew: false, state: await buildState() };
+    }
+
+    const cleanName = normalizeName(name);
+    if (cleanName.length < 2 || cleanName.length > 50) {
+      const err = new Error('Informe seu nome (entre 2 e 50 caracteres).');
+      err.status = 400;
+      throw err;
+    }
+    if (password && String(password).length < 4) {
+      const err = new Error('Se informar senha, ela deve ter pelo menos 4 caracteres.');
+      err.status = 400;
+      throw err;
+    }
+
+    const players = await repo.listPlayers();
+    const first = cleanName.toLocaleLowerCase('pt-BR').split(' ')[0];
+    const matched =
+      players.find((p) => p.name.toLocaleLowerCase('pt-BR') === cleanName.toLocaleLowerCase('pt-BR')) ||
+      (players.filter((p) => p.name.toLocaleLowerCase('pt-BR').split(' ')[0] === first).length === 1
+        ? players.find((p) => p.name.toLocaleLowerCase('pt-BR').split(' ')[0] === first)
+        : null);
+
+    const created = await repo.upsertUser({
+      name: cleanName,
+      email: cleanEmail,
+      passwordHash: password ? await hashLocalPassword(password) : '',
+      linkedPlayerId: matched?.id ?? null,
+      photoUrl: matched?.photoUrl || '',
+    });
+    setSavedEmail(created.email);
+    return { user: sanitizeUser(created), isNew: true, state: await buildState() };
+  }
+
+  async function updateProfile(payload) {
+    const email = getSavedEmail();
+    const current = email ? await repo.getUserByEmail(email) : null;
+    if (!current) {
+      const err = new Error('Faça login para editar seu perfil.');
+      err.status = 401;
+      throw err;
+    }
+
+    const nextName =
+      payload.name !== undefined ? normalizeName(payload.name) : normalizeName(current.name);
+    if (nextName.length < 2 || nextName.length > 50) {
+      const err = new Error('O nome deve ter entre 2 e 50 caracteres.');
+      err.status = 400;
+      throw err;
+    }
+
+    const nextEmail =
+      payload.email !== undefined ? String(payload.email).trim().toLowerCase() : current.email;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nextEmail)) {
+      const err = new Error('Informe um e-mail válido.');
+      err.status = 400;
+      throw err;
+    }
+    if (nextEmail !== current.email) {
+      const conflict = await repo.getUserByEmail(nextEmail);
+      if (conflict) {
+        const err = new Error('Este e-mail já está em uso por outro usuário.');
+        err.status = 409;
+        throw err;
+      }
+    }
+
+    let nextPasswordHash = current.passwordHash || '';
+    if (payload.newPassword) {
+      if (String(payload.newPassword).length < 4) {
+        const err = new Error('A nova senha deve ter pelo menos 4 caracteres.');
+        err.status = 400;
+        throw err;
+      }
+      if (current.passwordHash) {
+        const currentHashed = await hashLocalPassword(payload.currentPassword || '');
+        if (currentHashed !== current.passwordHash) {
+          const err = new Error('Senha atual incorreta.');
+          err.status = 401;
+          throw err;
+        }
+      }
+      nextPasswordHash = await hashLocalPassword(payload.newPassword);
+    }
+
+    let nextPhoto = current.photoUrl || '';
+    if (payload.photoUrl !== undefined) {
+      const checkedPhoto = sanitizePhotoUrl(payload.photoUrl);
+      if (!checkedPhoto.valid) {
+        const err = new Error(checkedPhoto.message);
+        err.status = 400;
+        throw err;
+      }
+      nextPhoto = checkedPhoto.photoUrl;
+    }
+
+    const nextLinked =
+      payload.linkedPlayerId !== undefined
+        ? payload.linkedPlayerId
+          ? Number(payload.linkedPlayerId)
+          : null
+        : current.linkedPlayerId ?? null;
+
+    const updated = await repo.upsertUser(
+      {
+        ...current,
+        name: nextName,
+        email: nextEmail,
+        passwordHash: nextPasswordHash,
+        linkedPlayerId: nextLinked,
+        photoUrl: nextPhoto,
+      },
+      current.email,
+    );
+    setSavedEmail(updated.email);
+
+    if (updated.linkedPlayerId && payload.syncPlayerProfile !== false) {
+      const patch = {};
+      if (payload.photoUrl !== undefined) patch.photoUrl = nextPhoto;
+      if (payload.name !== undefined) patch.name = nextName;
+      if (Object.keys(patch).length > 0) {
+        await repo.updatePlayer(updated.linkedPlayerId, patch).catch(() => {});
+      }
+    }
+
+    return { user: sanitizeUser(updated), state: await buildState() };
+  }
+
+  async function logout() {
+    setSavedEmail('');
+    return { ok: true };
+  }
+
   return {
     getState: buildState,
+    getAuthMe,
+    enterAuth,
+    updateProfile,
+    logout,
     async createPlayer(payload) {
       const result = assertOk(await repo.createPlayer(payload));
       return { player: result.player, state: await buildState() };
@@ -58,7 +271,13 @@ export function createBrowserStore() {
       return { ...result, state: await buildState() };
     },
     async createMatch(payload) {
-      const result = assertOk(await repo.createMatch(payload));
+      const me = await getAuthMe();
+      const result = assertOk(
+        await repo.createMatch({
+          ...payload,
+          addedBy: me.user ? { userId: me.user.id, name: me.user.name } : null,
+        }),
+      );
       return { match: result.match, state: await buildState() };
     },
     async updateMatch(id, payload) {
