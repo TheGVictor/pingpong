@@ -126,7 +126,9 @@ export function renderDoublesView({
   };
 
   const renderTeamsSection = () => {
-    const activePlayers = players.filter((p) => p.active);
+    const activePlayers = players
+      .filter((p) => p.active)
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
 
     const teamsHtml =
       visibleTeams.length === 0

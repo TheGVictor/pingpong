@@ -290,10 +290,13 @@ function refreshOpenDisplayModal() {
 
 function handleRemoteState(nextState, { fromRemote } = {}) {
   const prevState = appState;
-  const prevMatchCount = prevState?.matches?.length ?? 0;
+  const prevMatchCount =
+    (prevState?.matches?.length ?? 0) + (prevState?.doublesMatches?.length ?? 0);
   appState = nextState;
   syncUserWithPlayers(nextState?.players || []);
-  renderApp({ jumpToFresh: (nextState?.matches?.length ?? 0) > prevMatchCount });
+  const nextMatchCount =
+    (nextState?.matches?.length ?? 0) + (nextState?.doublesMatches?.length ?? 0);
+  renderApp({ jumpToFresh: nextMatchCount > prevMatchCount });
   refreshOpenDisplayModal();
 
   if (fromRemote) {
@@ -462,7 +465,6 @@ async function handleCancelChallenge(challengeId) {
   }
 }
 
-function handleOpenMatchModal(options = {}, returnToPlayerId = null) {
 function handleOpenMatchModal(options = {}, returnToPlayerId = null, returnOpponentFilter = '') {
   if (!appState) return;
   const marker = { type: 'form' };
@@ -524,7 +526,6 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
     playerId,
     state: appState,
     initialOpponentFilter,
-    onPlayWithPlayer: (p1Id) => handleOpenMatchModal({ player1Id: p1Id }, playerId),
     onChallengePlayer: (pId) => handleOpenChallengeModal(pId),
     onPlayWithPlayer: (p1Id, p2Id) =>
       handleOpenMatchModal(

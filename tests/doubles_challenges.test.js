@@ -119,6 +119,20 @@ test('doubles domain rules: team key normalization, validation, chemistry, indiv
 test('API supports doubles matches CRUD and X1 challenges with auto-resolution on match creation', async () => {
   const ctx = await startTestServer();
   try {
+    const unauthDoubles = await apiFetch(ctx.baseUrl, '/api/doubles-matches', {
+      method: 'POST',
+      body: JSON.stringify({
+        team1Player1Id: 1,
+        team1Player2Id: 2,
+        team2Player1Id: 3,
+        team2Player2Id: 4,
+        score1: 7,
+        score2: 3,
+      }),
+    });
+    assert.equal(unauthDoubles.status, 401);
+    assert.equal(unauthDoubles.body.code, 'AUTH_REQUIRED');
+
     const enterRes = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
       method: 'POST',
       body: JSON.stringify({ name: 'Gabriel Sancinetti', email: 'gabriel@test.local' }),

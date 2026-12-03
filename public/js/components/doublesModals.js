@@ -51,7 +51,9 @@ export function openDoublesMatchModal({
         ]
       : [],
   );
-  const selectablePlayers = state.players.filter((p) => p.active || usedIds.has(p.id));
+  const selectablePlayers = state.players
+    .filter((p) => p.active || usedIds.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
 
   if (selectablePlayers.length < 4) {
     const { close } = createModalHost(
@@ -69,19 +71,33 @@ export function openDoublesMatchModal({
     return;
   }
 
-  let slots = match
-    ? [
-        match.team1Player1Id,
-        match.team1Player2Id,
-        match.team2Player1Id,
-        match.team2Player2Id,
-      ]
-    : [
-        team1?.[0] || selectablePlayers[0].id,
-        team1?.[1] || selectablePlayers[1].id,
-        team2?.[0] || selectablePlayers[2].id,
-        team2?.[1] || selectablePlayers[3].id,
-      ];
+  const pickUniqueSlot = (preferredId, taken) => {
+    if (preferredId && !taken.has(preferredId) && selectablePlayers.some((p) => p.id === preferredId)) {
+      taken.add(preferredId);
+      return preferredId;
+    }
+    const fallback = selectablePlayers.find((p) => !taken.has(p.id)) || selectablePlayers[0];
+    taken.add(fallback.id);
+    return fallback.id;
+  };
+
+  let slots;
+  if (match) {
+    slots = [
+      match.team1Player1Id,
+      match.team1Player2Id,
+      match.team2Player1Id,
+      match.team2Player2Id,
+    ];
+  } else {
+    const takenIds = new Set();
+    slots = [
+      pickUniqueSlot(team1?.[0], takenIds),
+      pickUniqueSlot(team1?.[1], takenIds),
+      pickUniqueSlot(team2?.[0], takenIds),
+      pickUniqueSlot(team2?.[1], takenIds),
+    ];
+  }
 
   let activeSlotIdx = 0;
   let score1Raw = match ? String(match.score1) : '';

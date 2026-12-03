@@ -11,7 +11,9 @@ export function openChallengeModal({
   onToast,
   onClose,
 }) {
-  const activePlayers = (state.players || []).filter((p) => p.active);
+  const activePlayers = (state.players || [])
+    .filter((p) => p.active)
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
 
   if (activePlayers.length < 2) {
     const { close } = createModalHost(
