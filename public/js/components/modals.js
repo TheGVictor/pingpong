@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { computeHeadToHeadComparison } from '../domain.js';
 import {
   AVATAR_COLORS,
   escapeHtml,
@@ -22,9 +23,9 @@ function toLocalDateTimeValue(iso) {
 
 export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onToast, onClose }) {
   const { match = null, player1Id: presetP1, player2Id: presetP2 } = options;
-  const selectablePlayers = state.players.filter((p) =>
-    match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active,
-  );
+  const selectablePlayers = state.players
+    .filter((p) => (match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
 
   if (selectablePlayers.length < 2) {
     const { close } = createModalHost(
@@ -43,10 +44,14 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   }
 
   let player1Id = match ? match.player1Id : presetP1 || selectablePlayers[0].id;
+  const hasValidPresetP2 =
+    presetP2 && presetP2 !== player1Id && selectablePlayers.some((p) => p.id === presetP2);
   let player2Id =
     match
       ? match.player2Id
-      : presetP2 || selectablePlayers.find((p) => p.id !== player1Id)?.id || selectablePlayers[1].id;
+      : hasValidPresetP2
+        ? presetP2
+        : selectablePlayers.find((p) => p.id !== player1Id)?.id || selectablePlayers[1].id;
 
   let activeSlot = 1;
   let score1Raw = match ? String(match.score1) : '';
@@ -726,6 +731,178 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
   });
 }
 
+function getComparisonHighlightClasses(valA, valB, { lowerIsBetter = false } = {}) {
+  if (valA === null || valB === null) {
+    if (valA !== null) return ['is-leading', ''];
+    if (valB !== null) return ['', 'is-leading'];
+    return ['', ''];
+  }
+  if (valA === valB) return ['', ''];
+  const aLeads = lowerIsBetter ? valA < valB : valA > valB;
+  return aLeads ? ['is-leading', ''] : ['', 'is-leading'];
+}
+
+function renderHistoryTopStats({ kpiStripEl, bannerEl, player, opponent, comparison, standing, onClear }) {
+  if (opponent && comparison) {
+    const a = comparison.playerA;
+    bannerEl.hidden = false;
+    bannerEl.innerHTML = `
+      <span>Confronto direto vs <strong>${escapeHtml(getShortName(opponent.name))}</strong></span>
+      <button type="button" id="history-clear-filter-btn" class="history-clear-filter-btn">Ver todos</button>
+    `;
+    bannerEl.querySelector('#history-clear-filter-btn')?.addEventListener('click', onClear);
+
+    kpiStripEl.innerHTML = `
+      <div class="kpi-box is-filtered">
+        <span class="kpi-value tabular">${a.h2hWinRate}%</span>
+        <span class="kpi-label">Vitórias vs ${escapeHtml(getFirstName(opponent.name))}</span>
+      </div>
+      <div class="kpi-box is-filtered">
+        <span class="kpi-value tabular">${a.h2hWins}V - ${a.h2hLosses}D</span>
+        <span class="kpi-label">${comparison.totalMatches} ${comparison.totalMatches === 1 ? 'duelo' : 'duelos'}</span>
+      </div>
+      <div class="kpi-box is-filtered">
+        <span class="kpi-value tabular">${formatDiff(a.h2hPointDiff)}</span>
+        <span class="kpi-label">Saldo (${a.h2hPointsFor}:${a.h2hPointsAgainst})</span>
+      </div>
+    `;
+    return;
+  }
+
+  bannerEl.hidden = true;
+  bannerEl.innerHTML = '';
+  kpiStripEl.innerHTML = `
+    <div class="kpi-box">
+      <span class="kpi-value tabular">${standing?.winRate ?? 0}%</span>
+      <span class="kpi-label">Vitórias</span>
+    </div>
+    <div class="kpi-box">
+      <span class="kpi-value tabular">${standing?.wins ?? 0}V - ${standing?.losses ?? 0}D</span>
+      <span class="kpi-label">${standing?.played ?? 0} jogo${(standing?.played ?? 0) === 1 ? '' : 's'}</span>
+    </div>
+    <div class="kpi-box">
+      <span class="kpi-value tabular">${standing ? formatDiff(standing.pointDiff) : 0}</span>
+      <span class="kpi-label">Saldo (${standing?.pointsFor ?? 0}:${standing?.pointsAgainst ?? 0})</span>
+    </div>
+  `;
+}
+
+function renderComparisonTable({ slotEl, player, opponent, comparison }) {
+  if (!opponent || !comparison || comparison.totalMatches === 0) {
+    slotEl.hidden = true;
+    slotEl.innerHTML = '';
+    return;
+  }
+
+  const a = comparison.playerA;
+  const b = comparison.playerB;
+  const rows = [
+    {
+      label: 'Vitórias no duelo',
+      textA: `${a.h2hWins} (${a.h2hWinRate}%)`,
+      textB: `${b.h2hWins} (${b.h2hWinRate}%)`,
+      classes: getComparisonHighlightClasses(a.h2hWins, b.h2hWins),
+    },
+    {
+      label: 'Pontos no duelo',
+      textA: `${a.h2hPointsFor}`,
+      textB: `${b.h2hPointsFor}`,
+      classes: getComparisonHighlightClasses(a.h2hPointsFor, b.h2hPointsFor),
+    },
+    {
+      label: 'Saldo no duelo',
+      textA: formatDiff(a.h2hPointDiff),
+      textB: formatDiff(b.h2hPointDiff),
+      classes: getComparisonHighlightClasses(a.h2hPointDiff, b.h2hPointDiff),
+    },
+    {
+      label: 'Média pts/duelo',
+      textA: a.h2hAvgPoints.toFixed(1),
+      textB: b.h2hAvgPoints.toFixed(1),
+      classes: getComparisonHighlightClasses(a.h2hAvgPoints, b.h2hAvgPoints),
+    },
+    {
+      label: 'Maior vitória',
+      textA: a.h2hBestWin ? `${a.h2hBestWin.scoreFor} × ${a.h2hBestWin.scoreAgainst}` : '—',
+      textB: b.h2hBestWin ? `${b.h2hBestWin.scoreFor} × ${b.h2hBestWin.scoreAgainst}` : '—',
+      classes: getComparisonHighlightClasses(
+        a.h2hBestWin ? a.h2hBestWin.margin : null,
+        b.h2hBestWin ? b.h2hBestWin.margin : null,
+      ),
+    },
+    {
+      label: 'Ranking geral',
+      textA: a.rank ? `${a.rank}º (${a.championshipPoints} pts)` : '—',
+      textB: b.rank ? `${b.rank}º (${b.championshipPoints} pts)` : '—',
+      classes: getComparisonHighlightClasses(a.rank, b.rank, { lowerIsBetter: true }),
+    },
+    {
+      label: 'Aproveit. geral',
+      textA: `${a.overallWinRate}% (${a.overallWins}V-${a.overallLosses}D)`,
+      textB: `${b.overallWinRate}% (${b.overallWins}V-${b.overallLosses}D)`,
+      classes: getComparisonHighlightClasses(a.overallWinRate, b.overallWinRate),
+    },
+    {
+      label: 'Saldo geral',
+      textA: formatDiff(a.overallPointDiff),
+      textB: formatDiff(b.overallPointDiff),
+      classes: getComparisonHighlightClasses(a.overallPointDiff, b.overallPointDiff),
+    },
+  ];
+
+  const streakLeader =
+    comparison.streakWinnerId === player.id ? getFirstName(player.name) : getFirstName(opponent.name);
+
+  slotEl.hidden = false;
+  slotEl.innerHTML = `
+    <div class="comparison-card">
+      <div class="comparison-card-header">
+        <span>Comparativo no confronto e geral</span>
+        <span class="comparison-card-count tabular">${comparison.totalMatches} ${comparison.totalMatches === 1 ? 'duelo' : 'duelos'}</span>
+      </div>
+      <div class="comparison-table-wrap">
+        <table class="comparison-table">
+          <thead>
+            <tr>
+              <th class="col-metric">Critério</th>
+              <th class="col-side">
+                <div class="comparison-player-head">
+                  ${renderAvatar(player, 'avatar-xs')}
+                  <span>${escapeHtml(getShortName(player.name))}</span>
+                </div>
+              </th>
+              <th class="col-side">
+                <div class="comparison-player-head">
+                  ${renderAvatar(opponent, 'avatar-xs')}
+                  <span>${escapeHtml(getShortName(opponent.name))}</span>
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (row) => `
+                  <tr>
+                    <td class="col-metric">${escapeHtml(row.label)}</td>
+                    <td class="col-side tabular ${row.classes[0]}">${escapeHtml(row.textA)}</td>
+                    <td class="col-side tabular ${row.classes[1]}">${escapeHtml(row.textB)}</td>
+                  </tr>
+                `,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+      ${
+        comparison.streakCount > 0
+          ? `<div class="comparison-card-foot">Sequência atual no duelo: <strong>${escapeHtml(streakLeader)}</strong> (${comparison.streakCount} vitória${comparison.streakCount === 1 ? '' : 's'} seguida${comparison.streakCount === 1 ? '' : 's'})</div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
 /**
  * Player Profile Modal showing full match history + CRUD actions.
  */
@@ -804,20 +981,8 @@ export function openPlayerHistoryModal({
         </div>
       </div>
 
-      <div class="kpi-strip">
-        <div class="kpi-box">
-          <span class="kpi-value tabular">${standing?.winRate ?? 0}%</span>
-          <span class="kpi-label">Vitórias</span>
-        </div>
-        <div class="kpi-box">
-          <span class="kpi-value tabular">${standing?.wins ?? 0}V - ${standing?.losses ?? 0}D</span>
-          <span class="kpi-label">${standing?.played ?? 0} jogo${(standing?.played ?? 0) === 1 ? '' : 's'}</span>
-        </div>
-        <div class="kpi-box">
-          <span class="kpi-value tabular">${standing ? formatDiff(standing.pointDiff) : 0}</span>
-          <span class="kpi-label">Saldo (${standing?.pointsFor ?? 0}:${standing?.pointsAgainst ?? 0})</span>
-        </div>
-      </div>
+      <div id="history-filter-banner" class="history-filter-banner" hidden></div>
+      <div id="history-kpi-strip" class="kpi-strip"></div>
 
       <div class="modal-actions" style="flex-wrap:wrap;">
         <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
@@ -825,11 +990,11 @@ export function openPlayerHistoryModal({
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <h3 class="card-title">Histórico de Jogos (${playerMatches.length})</h3>
+        <h3 id="history-section-title" class="card-title">Histórico de Jogos (${playerMatches.length})</h3>
         ${
-          opponents.length >= 2
+          opponents.length >= 1
             ? `
-              <select id="history-opp-filter" class="select" style="width:auto;min-height:36px;padding:4px 10px;font-size:0.82rem;">
+              <select id="history-opp-filter" aria-label="Filtrar por adversário" class="select" style="width:auto;min-height:36px;padding:4px 10px;font-size:0.82rem;">
                 <option value="">Todos adversários</option>
                 ${opponents
                   .map(
@@ -843,20 +1008,61 @@ export function openPlayerHistoryModal({
         }
       </div>
 
+      <div id="history-comparison-slot" hidden></div>
       <div id="player-history-list" class="history-list"></div>
     `,
     { onClose },
   );
 
+  const kpiStripEl = modalRoot.querySelector('#history-kpi-strip');
+  const filterBannerEl = modalRoot.querySelector('#history-filter-banner');
+  const sectionTitleEl = modalRoot.querySelector('#history-section-title');
+  const comparisonSlotEl = modalRoot.querySelector('#history-comparison-slot');
   const historyListEl = modalRoot.querySelector('#player-history-list');
+  const filterSelect = modalRoot.querySelector('#history-opp-filter');
 
-  const renderMatchesList = () => {
+  const clearOpponentFilter = () => {
+    opponentFilter = '';
+    if (filterSelect) filterSelect.value = '';
+    renderFilteredView();
+  };
+
+  const renderFilteredView = () => {
     const filterId = Number(opponentFilter);
+    const selectedOpponent = filterId ? playersById.get(filterId) : null;
     const filtered = filterId
       ? playerMatches.filter(
           (m) => m.player1Id === filterId || m.player2Id === filterId,
         )
       : playerMatches;
+
+    const comparison = selectedOpponent
+      ? computeHeadToHeadComparison(playerId, selectedOpponent.id, {
+          standings: state.standings,
+          matches: state.matches,
+        })
+      : null;
+
+    sectionTitleEl.textContent = selectedOpponent
+      ? `Jogos vs ${getShortName(selectedOpponent.name)} (${filtered.length})`
+      : `Histórico de Jogos (${filtered.length})`;
+
+    renderHistoryTopStats({
+      kpiStripEl,
+      bannerEl: filterBannerEl,
+      player,
+      opponent: selectedOpponent,
+      comparison,
+      standing,
+      onClear: clearOpponentFilter,
+    });
+
+    renderComparisonTable({
+      slotEl: comparisonSlotEl,
+      player,
+      opponent: selectedOpponent,
+      comparison,
+    });
 
     if (filtered.length === 0) {
       historyListEl.innerHTML = `
@@ -938,7 +1144,7 @@ export function openPlayerHistoryModal({
         const match = state.matches.find((m) => m.id === Number(btn.dataset.editMatch));
         if (match) {
           close();
-          onEditMatch(match);
+          onEditMatch(match, opponentFilter);
         }
       });
     });
@@ -948,19 +1154,18 @@ export function openPlayerHistoryModal({
         const match = state.matches.find((m) => m.id === Number(btn.dataset.deleteMatch));
         if (match) {
           close();
-          onDeleteMatch(match);
+          onDeleteMatch(match, opponentFilter);
         }
       });
     });
   };
 
-  renderMatchesList();
+  renderFilteredView();
 
-  const filterSelect = modalRoot.querySelector('#history-opp-filter');
   if (filterSelect) {
     filterSelect.addEventListener('change', () => {
       opponentFilter = filterSelect.value;
-      renderMatchesList();
+      renderFilteredView();
     });
   }
 
@@ -1005,7 +1210,7 @@ export function openPlayerHistoryModal({
 
   modalRoot.querySelector('#profile-new-match-btn').addEventListener('click', () => {
     close();
-    onPlayWithPlayer(playerId);
+    onPlayWithPlayer(playerId, opponentFilter ? Number(opponentFilter) : undefined);
   });
 
   modalRoot.querySelector('#profile-challenge-btn')?.addEventListener('click', () => {

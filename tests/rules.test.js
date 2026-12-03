@@ -3,10 +3,12 @@ import test from 'node:test';
 import {
   DEFAULT_SETTINGS,
   computeHeadToHead,
+  computeHeadToHeadComparison,
   computeStandings,
   sanitizePhotoUrl,
   validateMatchInput,
 } from '../src/rules.js';
+import { computeHeadToHeadComparison as clientComputeHeadToHeadComparison } from '../public/js/domain.js';
 import { evaluateMatchPreview } from '../public/js/format.js';
 
 test('validateMatchInput accepts standard 7-point match results (direct 7)', () => {
@@ -236,4 +238,49 @@ test('generateChampionshipFacts builds humorous facts for shutouts, marathon gam
 
   const marquee = buildMarqueeHeadlines(facts);
   assert.equal(marquee.length > 0 && marquee.length <= 8, true);
+});
+
+test('computeHeadToHeadComparison computes duel metrics, overall stats, best win, and streak across server and client', () => {
+  const players = [
+    { id: 1, name: 'Gustavo', color: '#0f4c81', active: true },
+    { id: 2, name: 'Deivid', color: '#e65100', active: true },
+    { id: 3, name: 'Harlen', color: '#00796b', active: true },
+  ];
+  const matches = [
+    // Earliest: Deivid beats Gustavo 7x5
+    { id: 1, player1Id: 2, player2Id: 1, score1: 7, score2: 5, playedAt: '2026-12-03T10:00:00Z' },
+    // Gustavo beats Harlen 7x2 (overall boost)
+    { id: 2, player1Id: 1, player2Id: 3, score1: 7, score2: 2, playedAt: '2026-12-03T11:00:00Z' },
+    // Gustavo beats Deivid 7x1
+    { id: 3, player1Id: 1, player2Id: 2, score1: 7, score2: 1, playedAt: '2026-12-03T12:00:00Z' },
+    // Most recent: Gustavo beats Deivid 9x7
+    { id: 4, player1Id: 1, player2Id: 2, score1: 9, score2: 7, playedAt: '2026-12-03T12:42:00Z' },
+  ];
+  const standings = computeStandings(players, matches, DEFAULT_SETTINGS);
+
+  const serverCmp = computeHeadToHeadComparison(1, 2, { standings, matches });
+  const clientCmp = clientComputeHeadToHeadComparison(1, 2, { standings, matches });
+  assert.deepEqual(clientCmp, serverCmp);
+
+  assert.equal(serverCmp.totalMatches, 3);
+  assert.equal(serverCmp.streakWinnerId, 1);
+  assert.equal(serverCmp.streakCount, 2);
+
+  assert.equal(serverCmp.playerA.h2hWins, 2);
+  assert.equal(serverCmp.playerA.h2hLosses, 1);
+  assert.equal(serverCmp.playerA.h2hWinRate, 67);
+  assert.equal(serverCmp.playerA.h2hPointsFor, 21);
+  assert.equal(serverCmp.playerA.h2hPointsAgainst, 15);
+  assert.equal(serverCmp.playerA.h2hPointDiff, 6);
+  assert.equal(serverCmp.playerA.h2hAvgPoints, 7);
+  assert.deepEqual(serverCmp.playerA.h2hBestWin, { scoreFor: 7, scoreAgainst: 1, margin: 6 });
+  assert.equal(serverCmp.playerA.rank, 1);
+  assert.equal(serverCmp.playerA.overallWinRate, 75);
+
+  assert.equal(serverCmp.playerB.h2hWins, 1);
+  assert.equal(serverCmp.playerB.h2hWinRate, 33);
+  assert.equal(serverCmp.playerB.h2hAvgPoints, 5);
+  assert.deepEqual(serverCmp.playerB.h2hBestWin, { scoreFor: 7, scoreAgainst: 5, margin: 2 });
+  assert.equal(serverCmp.playerB.rank, 2);
+  assert.equal(serverCmp.playerB.overallWinRate, 33);
 });

@@ -2524,6 +2524,13 @@ body.modal-open {
 }
 
 .challenge-card-top {
+.avatar-xs {
+  width: 24px;
+  height: 24px;
+  font-size: 0.64rem;
+}
+
+.history-filter-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2795,6 +2802,44 @@ body.modal-open {
 }
 
 .chemistry-card-top {
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.history-filter-banner[hidden] {
+  display: none;
+}
+
+.history-clear-filter-btn {
+  border: none;
+  background: var(--surface);
+  color: var(--primary);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.kpi-box.is-filtered {
+  border-color: #bfdbfe;
+  background: #f8fbff;
+}
+
+.comparison-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.comparison-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3172,4 +3217,96 @@ body.modal-open {
 .challenge-bets-score .bets-x {
   font-size: 0.85rem;
   opacity: 0.85;
+}
+  padding: 9px 12px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.comparison-card-count {
+  font-weight: 700;
+  color: var(--primary);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.comparison-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+}
+
+.comparison-table th {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.comparison-table th.col-metric,
+.comparison-table td.col-metric {
+  text-align: left;
+  padding-left: 12px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  width: 38%;
+}
+
+.comparison-table th.col-side,
+.comparison-table td.col-side {
+  text-align: center;
+  width: 31%;
+  padding: 7px 6px;
+}
+
+.comparison-table td {
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.comparison-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.comparison-table td.col-side.is-leading {
+  color: var(--win);
+  font-weight: 800;
+  background: var(--win-soft);
+}
+
+.comparison-player-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.comparison-player-head span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comparison-card-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  text-align: center;
 }

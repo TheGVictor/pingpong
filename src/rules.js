@@ -815,6 +815,79 @@ export function computeHeadToHead(playerAId, playerBId, matches) {
   };
 }
 
+/**
+ * Compute detailed head-to-head and overall comparative metrics between two players.
+ */
+export function computeHeadToHeadComparison(playerAId, playerBId, { standings = [], matches = [] } = {}) {
+  const h2h = computeHeadToHead(playerAId, playerBId, matches);
+  const standingsById = new Map(standings.map((row) => [row.playerId, row]));
+  const totalMatches = h2h.totalMatches;
+
+  let bestWinA = null;
+  let bestWinB = null;
+  let streakWinnerId = null;
+  let streakCount = 0;
+  let streakClosed = false;
+
+  for (const m of h2h.matches) {
+    const sA = m.player1Id === playerAId ? m.score1 : m.score2;
+    const sB = m.player1Id === playerAId ? m.score2 : m.score1;
+    const margin = Math.abs(sA - sB);
+    if (sA > sB) {
+      if (!bestWinA || margin > bestWinA.margin || (margin === bestWinA.margin && sA > bestWinA.scoreFor)) {
+        bestWinA = { scoreFor: sA, scoreAgainst: sB, margin };
+      }
+    } else if (!bestWinB || margin > bestWinB.margin || (margin === bestWinB.margin && sB > bestWinB.scoreFor)) {
+      bestWinB = { scoreFor: sB, scoreAgainst: sA, margin };
+    }
+
+    if (!streakClosed) {
+      const winnerId = sA > sB ? playerAId : playerBId;
+      if (streakWinnerId === null) {
+        streakWinnerId = winnerId;
+        streakCount = 1;
+      } else if (winnerId === streakWinnerId) {
+        streakCount += 1;
+      } else {
+        streakClosed = true;
+      }
+    }
+  }
+
+  const buildSideSummary = (id, wins, losses, ptsFor, ptsAgainst, bestWin) => {
+    const st = standingsById.get(id);
+    return {
+      playerId: id,
+      h2hWins: wins,
+      h2hLosses: losses,
+      h2hWinRate: totalMatches > 0 ? Math.round((wins / totalMatches) * 100) : 0,
+      h2hPointsFor: ptsFor,
+      h2hPointsAgainst: ptsAgainst,
+      h2hPointDiff: ptsFor - ptsAgainst,
+      h2hAvgPoints: totalMatches > 0 ? Number((ptsFor / totalMatches).toFixed(1)) : 0,
+      h2hBestWin: bestWin,
+      rank: st?.rank ?? null,
+      championshipPoints: st?.championshipPoints ?? 0,
+      overallPlayed: st?.played ?? 0,
+      overallWins: st?.wins ?? 0,
+      overallLosses: st?.losses ?? 0,
+      overallWinRate: st?.winRate ?? 0,
+      overallPointsFor: st?.pointsFor ?? 0,
+      overallPointsAgainst: st?.pointsAgainst ?? 0,
+      overallPointDiff: st?.pointDiff ?? 0,
+    };
+  };
+
+  return {
+    totalMatches,
+    matches: h2h.matches,
+    streakWinnerId,
+    streakCount: Math.abs(streakCount),
+    playerA: buildSideSummary(playerAId, h2h.winsA, h2h.winsB, h2h.pointsA, h2h.pointsB, bestWinA),
+    playerB: buildSideSummary(playerBId, h2h.winsB, h2h.winsA, h2h.pointsB, h2h.pointsA, bestWinB),
+  };
+}
+
 function hashString(input) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i += 1) {

@@ -463,6 +463,7 @@ async function handleCancelChallenge(challengeId) {
 }
 
 function handleOpenMatchModal(options = {}, returnToPlayerId = null) {
+function handleOpenMatchModal(options = {}, returnToPlayerId = null, returnOpponentFilter = '') {
   if (!appState) return;
   const marker = { type: 'form' };
   activeModal = marker;
@@ -473,7 +474,7 @@ function handleOpenMatchModal(options = {}, returnToPlayerId = null) {
     onSuccess: (nextState) => {
       applyNewState(nextState, { isLocalMutation: true });
       if (returnToPlayerId) {
-        handleOpenPlayerHistory(returnToPlayerId);
+        handleOpenPlayerHistory(returnToPlayerId, returnOpponentFilter);
       }
     },
     onToast: showToast,
@@ -525,14 +526,20 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
     initialOpponentFilter,
     onPlayWithPlayer: (p1Id) => handleOpenMatchModal({ player1Id: p1Id }, playerId),
     onChallengePlayer: (pId) => handleOpenChallengeModal(pId),
+    onPlayWithPlayer: (p1Id, p2Id) =>
+      handleOpenMatchModal(
+        { player1Id: p1Id, player2Id: p2Id },
+        playerId,
+        p2Id ? String(p2Id) : '',
+      ),
     onEditPlayer: (player) => handleOpenPlayerModal(player, playerId),
-    onEditMatch: (match) => handleOpenMatchModal({ match }, playerId),
+    onEditMatch: (match, filterVal) => handleOpenMatchModal({ match }, playerId, filterVal || ''),
     onPhotoUpdated: (nextState, filterVal) => {
       applyNewState(nextState, { isLocalMutation: true });
       syncUserWithPlayers(nextState?.players || []);
       handleOpenPlayerHistory(playerId, filterVal);
     },
-    onDeleteMatch: (match) => {
+    onDeleteMatch: (match, filterVal) => {
       const confirmMarker = { type: 'form' };
       activeModal = confirmMarker;
       openConfirmDeleteMatchModal({
@@ -540,7 +547,7 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
         match,
         onSuccess: (nextState) => {
           applyNewState(nextState, { isLocalMutation: true });
-          handleOpenPlayerHistory(playerId);
+          handleOpenPlayerHistory(playerId, filterVal || '');
         },
         onToast: showToast,
         onClose: () => clearModalStateIfCurrent(confirmMarker),
