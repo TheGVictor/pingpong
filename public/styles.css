@@ -110,6 +110,11 @@ button {
   flex-shrink: 0;
 }
 
+.brand-emoji {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
 .brand-text {
   min-width: 0;
 }

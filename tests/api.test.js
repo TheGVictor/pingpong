@@ -234,6 +234,15 @@ test('serves mobile-first static assets and blocks path traversal', async () => 
 
     const manifestRes = await fetch(`${ctx.baseUrl}/manifest.webmanifest`);
     assert.equal(manifestRes.status, 200);
+    const manifestJson = await manifestRes.json();
+    assert.equal(
+      manifestJson.icons.some((icon) => icon.src === '/icon-512.png' && icon.sizes === '512x512'),
+      true,
+    );
+
+    const pngRes = await fetch(`${ctx.baseUrl}/apple-touch-icon.png`);
+    assert.equal(pngRes.status, 200);
+    assert.match(pngRes.headers.get('content-type'), /image\/png/);
 
     const traversalRes = await fetch(`${ctx.baseUrl}/..%2Fpackage.json`);
     assert.equal(traversalRes.status, 403);
