@@ -6,8 +6,10 @@ import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  getTeamKey,
   normalizeName,
   sanitizePhotoUrl,
+  sanitizeTeamName,
   toNameKey,
   validateChallengeInput,
   validateDoublesMatchInput,
@@ -570,6 +572,35 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return mapDoublesMatchRow(row);
   }
 
+  function getTeamNames() {
+    const raw = getSetting('doubles_team_names');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function applyTeamNamesUpdate(t1p1, t1p2, t2p1, t2p2, team1Name, team2Name) {
+    if (team1Name === undefined && team2Name === undefined) return;
+    const map = { ...getTeamNames() };
+    const k1 = getTeamKey(t1p1, t1p2);
+    const k2 = getTeamKey(t2p1, t2p2);
+    if (team1Name !== undefined) {
+      const clean1 = sanitizeTeamName(team1Name);
+      if (clean1) map[k1] = clean1;
+      else delete map[k1];
+    }
+    if (team2Name !== undefined) {
+      const clean2 = sanitizeTeamName(team2Name);
+      if (clean2) map[k2] = clean2;
+      else delete map[k2];
+    }
+    setSetting('doubles_team_names', JSON.stringify(map));
+  }
+
   function createDoublesMatch({
     team1Player1Id,
     team1Player2Id,
@@ -577,6 +608,8 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     team2Player2Id,
     score1,
     score2,
+    team1Name,
+    team2Name,
     notes = '',
     playedAt,
     addedBy = null,
@@ -635,6 +668,15 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         createdByUserId,
         createdByName,
       );
+
+    applyTeamNamesUpdate(
+      playersList[0].id,
+      playersList[1].id,
+      playersList[2].id,
+      playersList[3].id,
+      team1Name,
+      team2Name,
+    );
 
     bumpRevision();
     return { doublesMatch: getDoublesMatchById(info.lastInsertRowid) };
@@ -701,6 +743,15 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       nextNotes,
       normalizedPlayedAt,
       current.id,
+    );
+
+    applyTeamNamesUpdate(
+      playersList[0].id,
+      playersList[1].id,
+      playersList[2].id,
+      playersList[3].id,
+      patch.team1Name,
+      patch.team2Name,
     );
 
     bumpRevision();
@@ -998,6 +1049,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     updateDoublesMatch,
     deleteDoublesMatch,
     resetDoublesMatches,
+    getTeamNames,
     listChallenges,
     createChallenge,
     cancelChallenge,

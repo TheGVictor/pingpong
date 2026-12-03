@@ -192,6 +192,10 @@ export function getTeamKey(playerAId, playerBId) {
   return `${low}:${high}`;
 }
 
+export function sanitizeTeamName(raw) {
+  return normalizeName(raw).slice(0, 40);
+}
+
 export function validateDoublesMatchInput({
   team1Player1Id,
   team1Player2Id,
@@ -618,6 +622,7 @@ export function computeDoublesTeams(
   doublesMatches,
   doublesStandings = null,
   settings = DEFAULT_SETTINGS,
+  teamNames = {},
 ) {
   const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
   const playerMap = new Map(players.map((p) => [p.id, p]));
@@ -638,6 +643,7 @@ export function computeDoublesTeams(
       const p2 = playerMap.get(p2Id);
       teamsMap.set(key, {
         teamKey: key,
+        customName: sanitizeTeamName(teamNames?.[key] || ''),
         player1Id: p1Id,
         player2Id: p2Id,
         player1Name: p1?.name ?? 'Jogador removido',
@@ -843,6 +849,7 @@ export function computeStateRevision({
   matches = [],
   doublesMatches = [],
   challenges = [],
+  teamNames = {},
 }) {
   const playerDigest = [...players]
     .sort((a, b) => a.id - b.id)
@@ -873,8 +880,13 @@ export function computeStateRevision({
     .map((c) => `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.matchId || ''}:${c.message || ''}`)
     .join('|');
 
+  const teamNamesDigest = Object.entries(teamNames || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('|');
+
   const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
-  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}`)}`;
+  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}||${teamNamesDigest}`)}`;
 }
 
 /**
@@ -886,6 +898,7 @@ export function buildChampionshipSnapshot({
   matches,
   doublesMatches = [],
   challenges = [],
+  teamNames = {},
   storageMode = 'sqlite',
   revision = null,
 }) {
@@ -917,10 +930,14 @@ export function buildChampionshipSnapshot({
       const t1p2 = playerMap.get(m.team1Player2Id);
       const t2p1 = playerMap.get(m.team2Player1Id);
       const t2p2 = playerMap.get(m.team2Player2Id);
+      const t1Key = getTeamKey(m.team1Player1Id, m.team1Player2Id);
+      const t2Key = getTeamKey(m.team2Player1Id, m.team2Player2Id);
       return {
         ...m,
-        team1Key: getTeamKey(m.team1Player1Id, m.team1Player2Id),
-        team2Key: getTeamKey(m.team2Player1Id, m.team2Player2Id),
+        team1Key: t1Key,
+        team2Key: t2Key,
+        team1CustomName: sanitizeTeamName(teamNames?.[t1Key] || ''),
+        team2CustomName: sanitizeTeamName(teamNames?.[t2Key] || ''),
         team1Player1Name: t1p1?.name ?? 'Jogador removido',
         team1Player2Name: t1p2?.name ?? 'Jogador removido',
         team2Player1Name: t2p1?.name ?? 'Jogador removido',
@@ -951,7 +968,13 @@ export function buildChampionshipSnapshot({
   const standingsById = new Map(standings.map((row) => [row.playerId, row]));
 
   const doublesStandings = computeDoublesStandings(players, doublesMatches, settings);
-  const doublesTeams = computeDoublesTeams(players, doublesMatches, doublesStandings, settings);
+  const doublesTeams = computeDoublesTeams(
+    players,
+    doublesMatches,
+    doublesStandings,
+    settings,
+    teamNames,
+  );
 
   const enrichedPlayers = players.map((p) => {
     const stats = standingsById.get(p.id);
@@ -972,7 +995,7 @@ export function buildChampionshipSnapshot({
     storageMode,
     revision:
       revision ||
-      computeStateRevision({ settings, players, matches, doublesMatches, challenges }),
+      computeStateRevision({ settings, players, matches, doublesMatches, challenges, teamNames }),
     settings,
     players: enrichedPlayers,
     matches: enrichedMatches,
@@ -980,6 +1003,7 @@ export function buildChampionshipSnapshot({
     doublesMatches: enrichedDoublesMatches,
     doublesStandings,
     doublesTeams,
+    teamNames,
     challenges: enrichedChallenges,
   };
 }

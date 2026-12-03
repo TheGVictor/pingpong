@@ -65,12 +65,13 @@ export function createBrowserStore() {
   }
 
   async function buildState() {
-    const [settings, players, matches, doublesMatches, challenges] = await Promise.all([
+    const [settings, players, matches, doublesMatches, challenges, teamNames] = await Promise.all([
       repo.getSettings(),
       repo.listPlayers(),
       repo.listMatches(),
       repo.listDoublesMatches(),
       repo.listChallenges(),
+      repo.getTeamNames(),
     ]);
     return buildChampionshipSnapshot({
       settings,
@@ -78,6 +79,7 @@ export function createBrowserStore() {
       matches,
       doublesMatches,
       challenges,
+      teamNames,
       storageMode: 'browser',
     });
   }

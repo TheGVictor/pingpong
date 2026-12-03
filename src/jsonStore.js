@@ -3,8 +3,10 @@ import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  getTeamKey,
   normalizeName,
   sanitizePhotoUrl,
+  sanitizeTeamName,
   toNameKey,
   validateChallengeInput,
   validateDoublesMatchInput,
@@ -35,6 +37,7 @@ function createSeedDocument() {
     players,
     matches: [],
     doublesMatches: [],
+    teamNames: {},
     challenges: [],
     users: [],
   };
@@ -66,6 +69,10 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         players: existing.players,
         matches: existing.matches,
         doublesMatches,
+        teamNames:
+          existing.teamNames && typeof existing.teamNames === 'object' && !Array.isArray(existing.teamNames)
+            ? existing.teamNames
+            : {},
         challenges,
         users: Array.isArray(existing.users) ? existing.users : [],
       };
@@ -324,6 +331,18 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         match.notes = String(patch.notes ?? '').trim().slice(0, 120);
       }
       match.playedAt = normalizedPlayedAt;
+      if (patch.team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(patch.team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (patch.team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(patch.team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
 
       await save(doc);
       return { match };
@@ -360,6 +379,11 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return doc.doublesMatches.find((m) => m.id === Number(id)) || null;
     },
 
+    async getTeamNames() {
+      const doc = await ensureDoc();
+      return { ...(doc.teamNames || {}) };
+    },
+
     async createDoublesMatch({
       team1Player1Id,
       team1Player2Id,
@@ -367,6 +391,8 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       team2Player2Id,
       score1,
       score2,
+      team1Name,
+      team2Name,
       notes = '',
       playedAt,
       addedBy = null,
@@ -411,6 +437,18 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         addedByName: normalizeName(addedBy?.name || ''),
       };
       doc.doublesMatches.push(doublesMatch);
+      if (team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
       await save(doc);
       return { doublesMatch };
     },
@@ -463,6 +501,18 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         match.notes = String(patch.notes ?? '').trim().slice(0, 120);
       }
       match.playedAt = normalizedPlayedAt;
+      if (patch.team1Name !== undefined) {
+        const k1 = getTeamKey(ids[0], ids[1]);
+        const c1 = sanitizeTeamName(patch.team1Name);
+        if (c1) doc.teamNames[k1] = c1;
+        else delete doc.teamNames[k1];
+      }
+      if (patch.team2Name !== undefined) {
+        const k2 = getTeamKey(ids[2], ids[3]);
+        const c2 = sanitizeTeamName(patch.team2Name);
+        if (c2) doc.teamNames[k2] = c2;
+        else delete doc.teamNames[k2];
+      }
 
       await save(doc);
       return { doublesMatch: match };

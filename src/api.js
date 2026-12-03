@@ -142,16 +142,18 @@ function parsePositiveId(segment) {
  * Assemble complete championship state snapshot for the frontend.
  */
 export async function buildStatePayload(db, options = {}) {
-  const [settings, players, matches, doublesMatches, challenges, dbRevision] = await Promise.all([
-    db.getSettings(),
-    db.listPlayers(),
-    db.listMatches(),
-    typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
-    typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
-    Promise.resolve()
-      .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
-      .catch(() => null),
-  ]);
+  const [settings, players, matches, doublesMatches, challenges, teamNames, dbRevision] =
+    await Promise.all([
+      db.getSettings(),
+      db.listPlayers(),
+      db.listMatches(),
+      typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
+      typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
+      typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
+      Promise.resolve()
+        .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
+        .catch(() => null),
+    ]);
 
   const snapshot = buildChampionshipSnapshot({
     settings,
@@ -159,6 +161,7 @@ export async function buildStatePayload(db, options = {}) {
     matches,
     doublesMatches,
     challenges,
+    teamNames,
     storageMode: db.storageMode || 'sqlite',
     revision: dbRevision || undefined,
   });

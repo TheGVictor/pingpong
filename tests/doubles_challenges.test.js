@@ -125,7 +125,7 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     });
     const headers = { Authorization: `Bearer ${enterRes.body.token}` };
 
-    // Create doubles match
+    // Create doubles match with optional custom team names
     const dRes = await apiFetch(ctx.baseUrl, '/api/doubles-matches', {
       method: 'POST',
       headers,
@@ -136,12 +136,15 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
         team2Player2Id: 4,
         score1: 7,
         score2: 3,
-        notes: 'Ordem de chegada',
+        team1Name: 'Os Imbatíveis',
+        team2Name: '',
       }),
     });
     assert.equal(dRes.status, 201);
     assert.equal(dRes.body.state.doublesMatches.length, 1);
     assert.equal(dRes.body.state.doublesTeams.length, 2);
+    assert.equal(dRes.body.state.teamNames['1:2'], 'Os Imbatíveis');
+    assert.equal(dRes.body.state.teamNames['3:4'], undefined);
 
     // Update doubles match
     const patchRes = await apiFetch(

@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import {
   computeDoublesTeamRivalries,
   DEFAULT_SETTINGS,
+  getTeamKey,
   validateDoublesMatchInput,
 } from '../domain.js';
 import {
@@ -87,6 +88,11 @@ export function openDoublesMatchModal({
   let score2Raw = match ? String(match.score2) : '';
   let currentSettings = { ...(state.settings || DEFAULT_SETTINGS) };
   const useChipsPicker = selectablePlayers.length <= 16;
+  const teamNamesMap = state.teamNames || {};
+  let team1NameEdited = false;
+  let team2NameEdited = false;
+  let team1NameVal = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
+  let team2NameVal = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
 
   const { close } = createModalHost(
     modalRoot,
@@ -95,19 +101,29 @@ export function openDoublesMatchModal({
       <form id="doubles-entry-form" style="display:flex;flex-direction:column;gap:14px;">
         <div class="doubles-teams-slots">
           <div class="doubles-team-box is-t1">
-            <div class="doubles-team-box-title">Dupla A</div>
+            <div class="doubles-team-box-header">
+              <span class="doubles-team-box-title">Dupla A</span>
+              <input
+                type="text"
+                id="dteam-name-1"
+                class="doubles-team-name-input"
+                maxlength="40"
+                placeholder="Nome da dupla (opcional)"
+                value="${escapeHtml(team1NameVal)}"
+              />
+            </div>
             <div class="doubles-team-pair-btns">
               <button type="button" class="duel-slot is-picking" data-dslot="0">
                 <span id="dslot-avatar-0"></span>
                 <span class="duel-slot-meta">
-                  <span class="duel-slot-label">Jogador 1</span>
+                  <span class="duel-slot-label">#1</span>
                   <span class="duel-slot-name" id="dslot-name-0"></span>
                 </span>
               </button>
               <button type="button" class="duel-slot" data-dslot="1">
                 <span id="dslot-avatar-1"></span>
                 <span class="duel-slot-meta">
-                  <span class="duel-slot-label">Jogador 2</span>
+                  <span class="duel-slot-label">#2</span>
                   <span class="duel-slot-name" id="dslot-name-1"></span>
                 </span>
               </button>
@@ -117,19 +133,29 @@ export function openDoublesMatchModal({
           <button type="button" id="swap-doubles-btn" class="swap-btn" aria-label="Inverter duplas" title="Inverter lados">⇄</button>
 
           <div class="doubles-team-box is-t2">
-            <div class="doubles-team-box-title">Dupla B</div>
+            <div class="doubles-team-box-header">
+              <span class="doubles-team-box-title">Dupla B</span>
+              <input
+                type="text"
+                id="dteam-name-2"
+                class="doubles-team-name-input"
+                maxlength="40"
+                placeholder="Nome da dupla (opcional)"
+                value="${escapeHtml(team2NameVal)}"
+              />
+            </div>
             <div class="doubles-team-pair-btns">
               <button type="button" class="duel-slot" data-dslot="2">
                 <span id="dslot-avatar-2"></span>
                 <span class="duel-slot-meta">
-                  <span class="duel-slot-label">Jogador 3</span>
+                  <span class="duel-slot-label">#3</span>
                   <span class="duel-slot-name" id="dslot-name-2"></span>
                 </span>
               </button>
               <button type="button" class="duel-slot" data-dslot="3">
                 <span id="dslot-avatar-3"></span>
                 <span class="duel-slot-meta">
-                  <span class="duel-slot-label">Jogador 4</span>
+                  <span class="duel-slot-label">#4</span>
                   <span class="duel-slot-name" id="dslot-name-3"></span>
                 </span>
               </button>
@@ -176,34 +202,6 @@ export function openDoublesMatchModal({
 
         <div id="doubles-status-banner" class="rule-status-banner is-warn"></div>
 
-        <details ${match?.notes ? 'open' : ''}>
-          <summary style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);cursor:pointer;">
-            + Detalhes opcionais (rodada, observação, data)
-          </summary>
-          <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
-            <div class="field-group">
-              <label class="field-label" for="doubles-notes">Observação / Rodada</label>
-              <input
-                type="text"
-                id="doubles-notes"
-                class="input"
-                maxlength="120"
-                placeholder="Ex.: Mesa 1, Revanche, Ordem de chegada..."
-                value="${escapeHtml(match?.notes || '')}"
-              />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="doubles-played-at">Data e hora</label>
-              <input
-                type="datetime-local"
-                id="doubles-played-at"
-                class="input"
-                value="${toLocalDateTimeValue(match?.playedAt)}"
-              />
-            </div>
-          </div>
-        </details>
-
         <div class="modal-actions">
           <button type="button" id="cancel-doubles-btn" class="btn btn-secondary">Cancelar</button>
           <button type="submit" id="save-doubles-btn" class="btn btn-accent" disabled>
@@ -224,6 +222,8 @@ export function openDoublesMatchModal({
   const ruleHint = modalRoot.querySelector('#doubles-rule-hint');
   const statusBanner = modalRoot.querySelector('#doubles-status-banner');
   const saveBtn = modalRoot.querySelector('#save-doubles-btn');
+  const teamNameInput1 = modalRoot.querySelector('#dteam-name-1');
+  const teamNameInput2 = modalRoot.querySelector('#dteam-name-2');
 
   const getPlayer = (id) =>
     selectablePlayers.find((p) => p.id === Number(id)) || selectablePlayers[0];
@@ -321,8 +321,8 @@ export function openDoublesMatchModal({
     if (check.valid) {
       const winNames =
         check.winningTeam === 1
-          ? `${getFirstName(p1.name)} & ${getFirstName(p2.name)}`
-          : `${getFirstName(p3.name)} & ${getFirstName(p4.name)}`;
+          ? teamNameVal1OrDefault()
+          : teamNameVal2OrDefault();
       statusBanner.className = 'rule-status-banner is-ok';
       statusBanner.innerHTML = `<span><strong>${escapeHtml(winNames)}</strong> venceram por <strong>${s1} × ${s2}</strong> (+${currentSettings.pointsPerWin} pts no ranking)</span>`;
       saveBtn.disabled = false;
@@ -369,6 +369,22 @@ export function openDoublesMatchModal({
     }
   };
 
+  const teamNameVal1OrDefault = () => {
+    const custom = teamNameInput1?.value.trim();
+    if (custom) return custom;
+    const p1 = getPlayer(slots[0]);
+    const p2 = getPlayer(slots[1]);
+    return `${getFirstName(p1.name)} & ${getFirstName(p2.name)}`;
+  };
+
+  const teamNameVal2OrDefault = () => {
+    const custom = teamNameInput2?.value.trim();
+    if (custom) return custom;
+    const p3 = getPlayer(slots[2]);
+    const p4 = getPlayer(slots[3]);
+    return `${getFirstName(p3.name)} & ${getFirstName(p4.name)}`;
+  };
+
   const syncLabelsAndStatus = () => {
     modalRoot.querySelectorAll('[data-dslot]').forEach((btn) => {
       const idx = Number(btn.dataset.dslot);
@@ -378,12 +394,17 @@ export function openDoublesMatchModal({
       modalRoot.querySelector(`#dslot-name-${idx}`).textContent = getShortName(p.name);
     });
 
-    const p1 = getPlayer(slots[0]);
-    const p2 = getPlayer(slots[1]);
-    const p3 = getPlayer(slots[2]);
-    const p4 = getPlayer(slots[3]);
-    scoreLabel1.textContent = `${getFirstName(p1.name)} & ${getFirstName(p2.name)}`;
-    scoreLabel2.textContent = `${getFirstName(p3.name)} & ${getFirstName(p4.name)}`;
+    if (!team1NameEdited && teamNameInput1) {
+      team1NameVal = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
+      teamNameInput1.value = team1NameVal;
+    }
+    if (!team2NameEdited && teamNameInput2) {
+      team2NameVal = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
+      teamNameInput2.value = team2NameVal;
+    }
+
+    scoreLabel1.textContent = teamNameVal1OrDefault();
+    scoreLabel2.textContent = teamNameVal2OrDefault();
     ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
       currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
     }`;
@@ -410,7 +431,24 @@ export function openDoublesMatchModal({
     score2Raw = tmpS;
     scoreInput1.value = score1Raw;
     scoreInput2.value = score2Raw;
+    const tmpN = teamNameInput1.value;
+    teamNameInput1.value = teamNameInput2.value;
+    teamNameInput2.value = tmpN;
+    const tmpE = team1NameEdited;
+    team1NameEdited = team2NameEdited;
+    team2NameEdited = tmpE;
     syncAll();
+  });
+
+  teamNameInput1?.addEventListener('input', () => {
+    team1NameEdited = true;
+    scoreLabel1.textContent = teamNameVal1OrDefault();
+    syncStatusBanner();
+  });
+  teamNameInput2?.addEventListener('input', () => {
+    team2NameEdited = true;
+    scoreLabel2.textContent = teamNameVal2OrDefault();
+    syncStatusBanner();
   });
 
   scoreInput1.addEventListener('input', () => {
@@ -430,7 +468,11 @@ export function openDoublesMatchModal({
     const s2 = parseScore(score2Raw);
     if (s1 === null || s2 === null) return;
 
-    const playedAtInput = modalRoot.querySelector('#doubles-played-at').value;
+    const rawT1Name = teamNameInput1 ? teamNameInput1.value.trim() : '';
+    const rawT2Name = teamNameInput2 ? teamNameInput2.value.trim() : '';
+    const existingT1Name = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
+    const existingT2Name = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
+
     const payload = {
       team1Player1Id: slots[0],
       team1Player2Id: slots[1],
@@ -438,8 +480,8 @@ export function openDoublesMatchModal({
       team2Player2Id: slots[3],
       score1: s1,
       score2: s2,
-      notes: modalRoot.querySelector('#doubles-notes').value.trim(),
-      playedAt: playedAtInput ? new Date(playedAtInput).toISOString() : undefined,
+      ...(rawT1Name !== existingT1Name ? { team1Name: rawT1Name } : {}),
+      ...(rawT2Name !== existingT2Name ? { team2Name: rawT2Name } : {}),
     };
 
     saveBtn.disabled = true;
@@ -565,7 +607,7 @@ export function openDoublesTeamModal({
             }
           : { name: '?', color: '#64748b' };
         const oppLabel = opp
-          ? `${getShortName(opp.player1Name)} & ${getShortName(opp.player2Name)}`
+          ? opp.customName || `${getShortName(opp.player1Name)} & ${getShortName(opp.player2Name)}`
           : riv.opponentTeamKey;
 
         const isLeading = riv.wins > riv.losses;
@@ -656,10 +698,16 @@ export function openDoublesTeamModal({
         ${renderDoublesAvatars(p1, p2, 'avatar-lg')}
         <div class="profile-modal-title">
           <div class="profile-modal-name">
-            ${escapeHtml(getShortName(p1.name))} & ${escapeHtml(getShortName(p2.name))}
+            ${escapeHtml(
+              team.customName || `${getShortName(p1.name)} & ${getShortName(p2.name)}`,
+            )}
           </div>
           <div class="profile-modal-meta">
-            ${team.played} jogo${team.played === 1 ? '' : 's'} juntos • ${team.wins}V - ${team.losses}D
+            ${
+              team.customName
+                ? `${escapeHtml(getShortName(p1.name))} & ${escapeHtml(getShortName(p2.name))} • `
+                : ''
+            }${team.played} jogo${team.played === 1 ? '' : 's'} juntos • ${team.wins}V - ${team.losses}D
           </div>
         </div>
       </div>

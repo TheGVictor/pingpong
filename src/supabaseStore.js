@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import {
   AVATAR_COLORS,
   DEFAULT_SETTINGS,
+  getTeamKey,
   normalizeName,
   sanitizePhotoUrl,
+  sanitizeTeamName,
   toNameKey,
   validateChallengeInput,
   validateDoublesMatchInput,
@@ -785,6 +787,29 @@ export function createSupabaseStore({ url, key }) {
     }
   }
 
+  async function getTeamNames() {
+    const val = await readSettingsJson('doubles_team_names', {});
+    return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
+  }
+
+  async function applyTeamNamesUpdate(t1p1, t1p2, t2p1, t2p2, team1Name, team2Name) {
+    if (team1Name === undefined && team2Name === undefined) return;
+    const map = { ...(await getTeamNames()) };
+    const k1 = getTeamKey(t1p1, t1p2);
+    const k2 = getTeamKey(t2p1, t2p2);
+    if (team1Name !== undefined) {
+      const c1 = sanitizeTeamName(team1Name);
+      if (c1) map[k1] = c1;
+      else delete map[k1];
+    }
+    if (team2Name !== undefined) {
+      const c2 = sanitizeTeamName(team2Name);
+      if (c2) map[k2] = c2;
+      else delete map[k2];
+    }
+    await writeSettingsJson('doubles_team_names', map).catch(() => {});
+  }
+
   async function createDoublesMatch({
     team1Player1Id,
     team1Player2Id,
@@ -792,6 +817,8 @@ export function createSupabaseStore({ url, key }) {
     team2Player2Id,
     score1,
     score2,
+    team1Name,
+    team2Name,
     notes = '',
     playedAt,
     addedBy = null,
@@ -848,6 +875,7 @@ export function createSupabaseStore({ url, key }) {
         };
         await writeSettingsJson('doubles_attribution', attrMap).catch(() => {});
       }
+      await applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name);
       await touchRevision();
       return { doublesMatch: mapDoublesMatchRow(inserted, attrMap) };
     } catch (error) {
@@ -871,6 +899,7 @@ export function createSupabaseStore({ url, key }) {
       };
       arr.unshift(item);
       await writeSettingsJson('doubles_matches_store', arr);
+      await applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name);
       await touchRevision();
       return { doublesMatch: item };
     }
@@ -937,6 +966,14 @@ export function createSupabaseStore({ url, key }) {
         }),
         readSettingsJson('doubles_attribution', {}),
       ]);
+      await applyTeamNamesUpdate(
+        ids[0],
+        ids[1],
+        ids[2],
+        ids[3],
+        patch.team1Name,
+        patch.team2Name,
+      );
       await touchRevision();
       return { doublesMatch: mapDoublesMatchRow(rows[0], attrMap) };
     } catch (error) {
@@ -957,6 +994,14 @@ export function createSupabaseStore({ url, key }) {
         playedAt: normalizedPlayedAt,
       };
       await writeSettingsJson('doubles_matches_store', arr);
+      await applyTeamNamesUpdate(
+        ids[0],
+        ids[1],
+        ids[2],
+        ids[3],
+        patch.team1Name,
+        patch.team2Name,
+      );
       await touchRevision();
       return { doublesMatch: arr[idx] };
     }
@@ -1337,6 +1382,7 @@ export function createSupabaseStore({ url, key }) {
     updateDoublesMatch,
     deleteDoublesMatch,
     resetDoublesMatches,
+    getTeamNames,
     listChallenges,
     createChallenge,
     cancelChallenge,

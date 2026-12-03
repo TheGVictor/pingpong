@@ -56,6 +56,8 @@ export function renderDoublesView({
       photoUrl: team.player2PhotoUrl,
     };
     const chem = team.chemistry || { emoji: '🤝', label: 'Equilibrada', tone: 'neutral' };
+    const membersLabel = `${getShortName(p1.name)} & ${getShortName(p2.name)}`;
+    const titleLabel = team.customName || membersLabel;
 
     return `
       <button type="button" class="doubles-team-card" data-open-team="${escapeHtml(team.teamKey)}">
@@ -63,8 +65,13 @@ export function renderDoublesView({
           ${renderDoublesAvatars(p1, p2, 'avatar-lg')}
           <div class="doubles-team-info">
             <div class="doubles-team-names">
-              ${escapeHtml(getShortName(p1.name))} & ${escapeHtml(getShortName(p2.name))}
+              ${escapeHtml(titleLabel)}
             </div>
+            ${
+              team.customName
+                ? `<div class="doubles-team-members">${escapeHtml(membersLabel)}</div>`
+                : ''
+            }
             <div class="doubles-team-sub tabular">
               ${team.wins}V - ${team.losses}D • ${team.played} jogo${team.played > 1 ? 's' : ''} • Saldo ${formatDiff(team.pointDiff)}
             </div>
@@ -155,8 +162,12 @@ export function renderDoublesView({
               ${matches
                 .slice(0, 6)
                 .map((m) => {
-                  const t1Label = `${getShortName(m.team1Player1Name)} & ${getShortName(m.team1Player2Name)}`;
-                  const t2Label = `${getShortName(m.team2Player1Name)} & ${getShortName(m.team2Player2Name)}`;
+                  const t1Label =
+                    m.team1CustomName ||
+                    `${getShortName(m.team1Player1Name)} & ${getShortName(m.team1Player2Name)}`;
+                  const t2Label =
+                    m.team2CustomName ||
+                    `${getShortName(m.team2Player1Name)} & ${getShortName(m.team2Player2Name)}`;
                   const t1Won = m.score1 > m.score2;
                   return `
                     <div class="history-match-row">
@@ -335,7 +346,7 @@ export function renderDoublesView({
         Duplas & Confrontos
       </button>
       <button type="button" class="segmented-btn ${subTab === 'ranking' ? 'is-active' : ''}" data-doubles-subtab="ranking">
-        Ranking Individual
+        Ranking Individual (Modo Duplas)
       </button>
     </div>
 

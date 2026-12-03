@@ -2974,3 +2974,66 @@ body.modal-open {
   font-size: 0.72rem;
   color: var(--text-muted);
 }
+
+/* Doubles Modal Responsive & Team Name Input */
+.doubles-team-box-header {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.doubles-team-name-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 6px 9px;
+  min-height: 34px;
+}
+
+.doubles-team-name-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(15, 61, 122, 0.12);
+}
+
+.doubles-team-name-input::placeholder {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.doubles-team-pair-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.doubles-team-pair-btns .duel-slot {
+  min-width: 0;
+  padding: 8px 7px;
+  gap: 6px;
+}
+
+.doubles-team-pair-btns .duel-slot-label {
+  white-space: nowrap;
+  font-size: 0.65rem;
+}
+
+.doubles-team-pair-btns .duel-slot-name {
+  font-size: 0.8rem;
+}
+
+@media (max-width: 379px) {
+  .doubles-team-pair-btns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.doubles-team-members {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary);
+}

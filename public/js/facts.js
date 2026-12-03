@@ -491,8 +491,14 @@ export function generateDoublesFacts(state) {
   const doublesStandings = Array.isArray(state?.doublesStandings) ? state.doublesStandings : [];
 
   const friendlyNames = buildFriendlyNamesMap(players);
-  const teamLabel = (id1, id2) =>
-    `${friendlyNames.get(id1) || 'Jogador 1'} & ${friendlyNames.get(id2) || 'Jogador 2'}`;
+  const teamNamesMap = state?.teamNames || {};
+  const teamLabel = (id1, id2) => {
+    const low = Math.min(Number(id1), Number(id2));
+    const high = Math.max(Number(id1), Number(id2));
+    const custom = teamNamesMap[`${low}:${high}`];
+    if (custom) return custom;
+    return `${friendlyNames.get(id1) || 'Jogador 1'} & ${friendlyNames.get(id2) || 'Jogador 2'}`;
+  };
 
   if (doublesMatches.length === 0) {
     return [
