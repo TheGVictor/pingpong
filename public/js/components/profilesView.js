@@ -141,9 +141,14 @@ export function renderProfilesView({
                         ${renderAvatar(c2, 'avatar-sm')}
                       </div>
                       <div class="challenge-top-badges">
-                        <span class="challenge-bets-pill tabular" title="Placar de palpites da galera">
-                          🎯 ${c.betsCount1 ?? 0} × ${c.betsCount2 ?? 0}
-                        </span>
+                        <div class="challenge-bets-scoreboard" title="Placar de palpites da galera">
+                          <span class="challenge-bets-label">🎯 PALPITES</span>
+                          <span class="challenge-bets-score tabular">
+                            <span class="bets-num">${c.betsCount1 ?? 0}</span>
+                            <span class="bets-x">×</span>
+                            <span class="bets-num">${c.betsCount2 ?? 0}</span>
+                          </span>
+                        </div>
                         ${
                           isMine && c.challengedId === linkedPlayerId
                             ? '<span class="challenge-alert-pill">É com você!</span>'

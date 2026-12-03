@@ -822,7 +822,6 @@ export function openPlayerHistoryModal({
       <div class="modal-actions" style="flex-wrap:wrap;">
         <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
         <button type="button" id="profile-challenge-btn" class="btn btn-secondary">⚔️ Desafiar</button>
-        <button type="button" id="profile-edit-btn" class="btn btn-secondary">Editar / Foto</button>
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -1012,11 +1011,6 @@ export function openPlayerHistoryModal({
   modalRoot.querySelector('#profile-challenge-btn')?.addEventListener('click', () => {
     close();
     onChallengePlayer?.(playerId);
-  });
-
-  modalRoot.querySelector('#profile-edit-btn').addEventListener('click', () => {
-    close();
-    onEditPlayer(player);
   });
 }
 
