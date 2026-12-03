@@ -23,9 +23,9 @@ function toLocalDateTimeValue(iso) {
 
 export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onToast, onClose }) {
   const { match = null, player1Id: presetP1, player2Id: presetP2 } = options;
-  const selectablePlayers = state.players.filter((p) =>
-    match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active,
-  );
+  const selectablePlayers = state.players
+    .filter((p) => (match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
 
   if (selectablePlayers.length < 2) {
     const { close } = createModalHost(

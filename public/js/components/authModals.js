@@ -130,7 +130,9 @@ export function openMyProfileModal({
   onClose,
 }) {
   let photoUrl = user?.photoUrl || '';
-  const players = Array.isArray(state?.players) ? state.players : [];
+  const players = Array.isArray(state?.players)
+    ? [...state.players].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
+    : [];
   let linkedPlayerId = user?.linkedPlayerId ?? null;
 
   const findLinkedPlayer = () => players.find((p) => p.id === Number(linkedPlayerId)) || null;
