@@ -877,7 +877,13 @@ export function computeStateRevision({
 
   const challengesDigest = [...challenges]
     .sort((a, b) => a.id - b.id)
-    .map((c) => `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.matchId || ''}:${c.message || ''}`)
+    .map((c) => {
+      const betsEntries = Object.entries(c.bets || {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}:${v?.playerId || ''}`)
+        .join(',');
+      return `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.matchId || ''}:${c.message || ''}:${betsEntries}`;
+    })
     .join('|');
 
   const teamNamesDigest = Object.entries(teamNames || {})
@@ -953,6 +959,20 @@ export function buildChampionshipSnapshot({
     .map((c) => {
       const challenger = playerMap.get(c.challengerId);
       const challenged = playerMap.get(c.challengedId);
+      const rawBets = c.bets && typeof c.bets === 'object' ? c.bets : {};
+      const voters1 = [];
+      const voters2 = [];
+      const betsByUser = {};
+      for (const [voterKey, entry] of Object.entries(rawBets)) {
+        const pid = Number(entry?.playerId);
+        if (pid === c.challengerId) {
+          voters1.push(entry?.voterName || 'Alguém');
+          betsByUser[voterKey] = pid;
+        } else if (pid === c.challengedId) {
+          voters2.push(entry?.voterName || 'Alguém');
+          betsByUser[voterKey] = pid;
+        }
+      }
       return {
         ...c,
         challengerName: challenger?.name ?? 'Jogador removido',
@@ -961,6 +981,11 @@ export function buildChampionshipSnapshot({
         challengedName: challenged?.name ?? 'Jogador removido',
         challengedColor: challenged?.color ?? '#64748b',
         challengedPhotoUrl: challenged?.photoUrl ?? '',
+        betsCount1: voters1.length,
+        betsCount2: voters2.length,
+        voters1,
+        voters2,
+        betsByUser,
       };
     });
 

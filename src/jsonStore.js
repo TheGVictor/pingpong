@@ -600,6 +600,35 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return { challenge };
     },
 
+    async betOnChallenge(id, { winnerId, voter }) {
+      const doc = await ensureDoc();
+      const challenge = doc.challenges.find((c) => c.id === Number(id));
+      if (!challenge) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      if (challenge.status !== 'open') {
+        return { error: 'Este desafio já foi encerrado.', status: 400 };
+      }
+      const targetWinnerId = Number(winnerId);
+      if (targetWinnerId !== challenge.challengerId && targetWinnerId !== challenge.challengedId) {
+        return { error: 'Escolha um dos dois jogadores do desafio para apostar.', status: 400 };
+      }
+      const voterKey = String(voter?.key || voter?.userId || voter?.email || '').trim();
+      if (!voterKey) {
+        return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
+      }
+      if (!challenge.bets || typeof challenge.bets !== 'object') {
+        challenge.bets = {};
+      }
+      challenge.bets[voterKey] = {
+        playerId: targetWinnerId,
+        voterName: normalizeName(voter?.name || 'Jogador'),
+        votedAt: new Date().toISOString(),
+      };
+      await save(doc);
+      return { challenge };
+    },
+
     async importSnapshot(snapshot) {
       if (!snapshot || !Array.isArray(snapshot.players) || !Array.isArray(snapshot.matches)) {
         return { error: 'Arquivo de backup inválido.', status: 400 };

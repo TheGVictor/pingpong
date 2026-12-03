@@ -193,6 +193,14 @@ export const api = {
       ? browserStore.cancelChallenge(id)
       : requestJson(`/api/challenges/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }),
 
+  betOnChallenge: (id, winnerId) =>
+    useBrowserFallback
+      ? browserStore.betOnChallenge(id, winnerId)
+      : requestJson(`/api/challenges/${id}/bet`, {
+          method: 'POST',
+          body: JSON.stringify({ winnerId }),
+        }),
+
   importSnapshot: (snapshot) =>
     useBrowserFallback
       ? browserStore.importSnapshot(snapshot)

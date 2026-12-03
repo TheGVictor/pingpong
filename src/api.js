@@ -802,6 +802,40 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       return true;
     }
 
+    if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/bet') && method === 'POST') {
+      const idPart = pathname.slice('/api/challenges/'.length, -'/bet'.length);
+      const id = parsePositiveId(idPart);
+      if (!id) {
+        sendJson(res, 400, { error: 'ID de desafio inválido.' });
+        return true;
+      }
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const body = await readJsonBody(req);
+      const result = await db.betOnChallenge(id, {
+        winnerId: body.winnerId,
+        voter: {
+          key: `user:${authUser.id}`,
+          userId: authUser.id,
+          email: authUser.email,
+          name: authUser.name,
+        },
+      });
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        200,
+        { challenge: result.challenge },
+        db,
+        options,
+        'challenge:bet',
+      );
+      return true;
+    }
+
     if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/cancel') && method === 'POST') {
       const idPart = pathname.slice('/api/challenges/'.length, -'/cancel'.length);
       const id = parsePositiveId(idPart);

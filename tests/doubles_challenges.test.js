@@ -172,6 +172,23 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     assert.equal(chRes.status, 201);
     assert.equal(chRes.body.challenge.status, 'open');
 
+    // Bet on challenge winner and verify vote tally
+    const betRes = await apiFetch(
+      ctx.baseUrl,
+      `/api/challenges/${chRes.body.challenge.id}/bet`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ winnerId: 2 }),
+      },
+    );
+    assert.equal(betRes.status, 200);
+    const betChallenge = betRes.body.state.challenges.find(
+      (c) => c.id === chRes.body.challenge.id,
+    );
+    assert.equal(betChallenge.betsCount1, 0);
+    assert.equal(betChallenge.betsCount2, 1);
+
     // Duplicate open challenge returns 409
     const dupCh = await apiFetch(ctx.baseUrl, '/api/challenges', {
       method: 'POST',

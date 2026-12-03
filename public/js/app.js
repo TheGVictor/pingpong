@@ -3,7 +3,7 @@ import {
   openAuthEntryModal,
   openMyProfileModal,
 } from './components/authModals.js';
-import { openChallengeModal } from './components/challengeModals.js';
+import { openChallengeBetModal, openChallengeModal } from './components/challengeModals.js';
 import {
   openConfirmDeleteDoublesMatchModal,
   openDoublesMatchModal,
@@ -175,6 +175,7 @@ function renderApp({ jumpToFresh = false } = {}) {
     onOpenNewPlayer: () => handleOpenPlayerModal(null),
     onOpenMatchModal: (opts) => handleOpenMatchModal(opts),
     onOpenChallengeModal: (presetChallengedId) => handleOpenChallengeModal(presetChallengedId),
+    onBetChallenge: (challenge) => handleOpenChallengeBetModal(challenge),
     onCancelChallenge: handleCancelChallenge,
   });
 }
@@ -431,6 +432,20 @@ function handleOpenChallengeModal(presetChallengedId = null) {
     state: appState,
     currentUser,
     presetChallengedId,
+    onSuccess: (nextState) => applyNewState(nextState, { isLocalMutation: true }),
+    onToast: showToast,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+}
+
+function handleOpenChallengeBetModal(challenge) {
+  if (!appState || !challenge) return;
+  const marker = { type: 'form' };
+  activeModal = marker;
+  openChallengeBetModal({
+    modalRoot,
+    challenge,
+    currentUser,
     onSuccess: (nextState) => applyNewState(nextState, { isLocalMutation: true }),
     onToast: showToast,
     onClose: () => clearModalStateIfCurrent(marker),

@@ -774,7 +774,19 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return { removedCount: info.changes };
   }
 
+  function getChallengeBetsMap() {
+    const raw = getSetting('challenge_bets');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
   function listChallenges() {
+    const betsMap = getChallengeBetsMap();
     const rows = db
       .prepare(
         `SELECT id, challenger_id, challenged_id, message, status, match_id,
@@ -783,10 +795,14 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
          ORDER BY created_at DESC, id DESC`,
       )
       .all();
-    return rows.map(mapChallengeRow);
+    return rows.map((row) => ({
+      ...mapChallengeRow(row),
+      bets: betsMap[String(row.id)] || {},
+    }));
   }
 
   function getChallengeById(id) {
+    const betsMap = getChallengeBetsMap();
     const row = db
       .prepare(
         `SELECT id, challenger_id, challenged_id, message, status, match_id,
@@ -794,7 +810,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
          FROM challenges WHERE id = ?`,
       )
       .get(Number(id));
-    return mapChallengeRow(row);
+    if (!row) return null;
+    return {
+      ...mapChallengeRow(row),
+      bets: betsMap[String(row.id)] || {},
+    };
   }
 
   function createChallenge({ challengerId, challengedId, message = '', addedBy = null }) {
@@ -853,6 +873,37 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       now,
       current.id,
     );
+    bumpRevision();
+    return { challenge: getChallengeById(current.id) };
+  }
+
+  function betOnChallenge(id, { winnerId, voter }) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    const targetWinnerId = Number(winnerId);
+    if (targetWinnerId !== current.challengerId && targetWinnerId !== current.challengedId) {
+      return { error: 'Escolha um dos dois jogadores do desafio para apostar.', status: 400 };
+    }
+    const voterKey = String(voter?.key || voter?.userId || voter?.email || '').trim();
+    if (!voterKey) {
+      return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
+    }
+
+    const betsMap = getChallengeBetsMap();
+    const key = String(current.id);
+    const currentBets = betsMap[key] && typeof betsMap[key] === 'object' ? { ...betsMap[key] } : {};
+    currentBets[voterKey] = {
+      playerId: targetWinnerId,
+      voterName: normalizeName(voter?.name || 'Jogador'),
+      votedAt: new Date().toISOString(),
+    };
+    betsMap[key] = currentBets;
+    setSetting('challenge_bets', JSON.stringify(betsMap));
     bumpRevision();
     return { challenge: getChallengeById(current.id) };
   }
@@ -1053,6 +1104,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     listChallenges,
     createChallenge,
     cancelChallenge,
+    betOnChallenge,
     importSnapshot,
     getUserByEmail,
     upsertUser,

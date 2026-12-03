@@ -1050,6 +1050,7 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function listChallenges() {
+    const betsMap = await readSettingsJson('challenge_bets', {});
     try {
       const [rows, attrMap] = await Promise.all([
         restRequest(
@@ -1057,11 +1058,17 @@ export function createSupabaseStore({ url, key }) {
         ),
         readSettingsJson('challenges_attribution', {}),
       ]);
-      return (rows || []).map((r) => mapChallengeRow(r, attrMap));
+      return (rows || []).map((r) => ({
+        ...mapChallengeRow(r, attrMap),
+        bets: betsMap?.[String(r.id)] || {},
+      }));
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
       const list = await readSettingsJson('challenges_store', []);
-      return Array.isArray(list) ? list : [];
+      return (Array.isArray(list) ? list : []).map((c) => ({
+        ...c,
+        bets: betsMap?.[String(c.id)] || c.bets || {},
+      }));
     }
   }
 
@@ -1207,6 +1214,39 @@ export function createSupabaseStore({ url, key }) {
       await touchRevision();
       return { challenge: arr[idx] };
     }
+  }
+
+  async function betOnChallenge(id, { winnerId, voter }) {
+    const all = await listChallenges();
+    const current = all.find((c) => c.id === Number(id));
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    const targetWinnerId = Number(winnerId);
+    if (targetWinnerId !== current.challengerId && targetWinnerId !== current.challengedId) {
+      return { error: 'Escolha um dos dois jogadores do desafio para apostar.', status: 400 };
+    }
+    const voterKey = String(voter?.key || voter?.userId || voter?.email || '').trim();
+    if (!voterKey) {
+      return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
+    }
+
+    const betsMap = await readSettingsJson('challenge_bets', {});
+    const safeMap = betsMap && typeof betsMap === 'object' && !Array.isArray(betsMap) ? { ...betsMap } : {};
+    const key = String(current.id);
+    const currentBets = safeMap[key] && typeof safeMap[key] === 'object' ? { ...safeMap[key] } : {};
+    currentBets[voterKey] = {
+      playerId: targetWinnerId,
+      voterName: normalizeName(voter?.name || 'Jogador'),
+      votedAt: new Date().toISOString(),
+    };
+    safeMap[key] = currentBets;
+    await writeSettingsJson('challenge_bets', safeMap);
+    await touchRevision();
+    return { challenge: { ...current, bets: currentBets } };
   }
 
   async function importSnapshot(snapshot) {
@@ -1386,6 +1426,7 @@ export function createSupabaseStore({ url, key }) {
     listChallenges,
     createChallenge,
     cancelChallenge,
+    betOnChallenge,
     importSnapshot,
     getUserByEmail,
     upsertUser,

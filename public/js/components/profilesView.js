@@ -9,6 +9,7 @@ export function renderProfilesView({
   onOpenNewPlayer,
   onOpenMatchModal,
   onOpenChallengeModal,
+  onBetChallenge,
   onCancelChallenge,
 }) {
   const { players, standings, matches } = state;
@@ -139,11 +140,16 @@ export function renderProfilesView({
                         </span>
                         ${renderAvatar(c2, 'avatar-sm')}
                       </div>
-                      ${
-                        isMine && c.challengedId === linkedPlayerId
-                          ? '<span class="challenge-alert-pill">É com você!</span>'
-                          : ''
-                      }
+                      <div class="challenge-top-badges">
+                        <span class="challenge-bets-pill tabular" title="Placar de palpites da galera">
+                          🎯 ${c.betsCount1 ?? 0} × ${c.betsCount2 ?? 0}
+                        </span>
+                        ${
+                          isMine && c.challengedId === linkedPlayerId
+                            ? '<span class="challenge-alert-pill">É com você!</span>'
+                            : ''
+                        }
+                      </div>
                     </div>
                     ${
                       c.message
@@ -153,6 +159,13 @@ export function renderProfilesView({
                     <div class="challenge-card-footer">
                       <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}</span>
                       <div class="challenge-actions">
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-secondary"
+                          data-bet-challenge="${c.id}"
+                        >
+                          🎯 Aposte no vencedor
+                        </button>
                         <button
                           type="button"
                           class="btn btn-sm btn-primary"
@@ -218,6 +231,13 @@ export function renderProfilesView({
           player2Id: ch.challengedId,
         });
       }
+    });
+  });
+
+  container.querySelectorAll('[data-bet-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = openChallenges.find((c) => c.id === Number(btn.dataset.betChallenge));
+      if (ch) onBetChallenge?.(ch);
     });
   });
 

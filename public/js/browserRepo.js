@@ -338,6 +338,14 @@ export function createBrowserStore() {
       const result = assertOk(await repo.cancelChallenge(id));
       return { challenge: result.challenge, state: await buildState() };
     },
+    async betOnChallenge(id, winnerId) {
+      const me = await getAuthMe();
+      const voter = me.user
+        ? { key: `user:${me.user.id}`, name: me.user.name }
+        : { key: 'local:anon', name: 'Você' };
+      const result = assertOk(await repo.betOnChallenge(id, { winnerId, voter }));
+      return { challenge: result.challenge, state: await buildState() };
+    },
     async importSnapshot(snapshot) {
       const result = assertOk(await repo.importSnapshot(snapshot));
       return { ...result, state: await buildState() };

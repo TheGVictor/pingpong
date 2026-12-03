@@ -182,3 +182,99 @@ export function openChallengeModal({
 
   syncAll();
 }
+
+export function openChallengeBetModal({
+  modalRoot,
+  challenge,
+  currentUser = null,
+  onSuccess,
+  onToast,
+  onClose,
+}) {
+  if (!challenge) return;
+  const voterKey = currentUser?.id ? `user:${currentUser.id}` : 'local:anon';
+  const myVote = challenge.betsByUser?.[voterKey] ?? null;
+
+  const c1 = {
+    id: challenge.challengerId,
+    name: challenge.challengerName,
+    color: challenge.challengerColor,
+    photoUrl: challenge.challengerPhotoUrl,
+  };
+  const c2 = {
+    id: challenge.challengedId,
+    name: challenge.challengedName,
+    color: challenge.challengedColor,
+    photoUrl: challenge.challengedPhotoUrl,
+  };
+
+  const v1 = challenge.voters1 || [];
+  const v2 = challenge.voters2 || [];
+
+  const { close } = createModalHost(
+    modalRoot,
+    '🎯 Aposte no Vencedor',
+    `
+      <p style="margin:0;font-size:0.84rem;color:var(--text-secondary);">
+        Escolha quem você acha que vai ganhar esse X1. Você pode mudar seu palpite até o jogo acontecer!
+      </p>
+
+      <div class="bet-options-grid">
+        <button type="button" class="bet-option-card ${myVote === c1.id ? 'is-voted' : ''}" data-bet-winner="${c1.id}">
+          ${renderAvatar(c1, 'avatar-lg')}
+          <div class="bet-option-name">${escapeHtml(getShortName(c1.name))}</div>
+          <div class="bet-option-count tabular">${v1.length} voto${v1.length === 1 ? '' : 's'}</div>
+          ${myVote === c1.id ? '<span class="bet-my-tag">Seu palpite</span>' : ''}
+        </button>
+
+        <div class="bet-vs-badge" aria-hidden="true">×</div>
+
+        <button type="button" class="bet-option-card ${myVote === c2.id ? 'is-voted' : ''}" data-bet-winner="${c2.id}">
+          ${renderAvatar(c2, 'avatar-lg')}
+          <div class="bet-option-name">${escapeHtml(getShortName(c2.name))}</div>
+          <div class="bet-option-count tabular">${v2.length} voto${v2.length === 1 ? '' : 's'}</div>
+          ${myVote === c2.id ? '<span class="bet-my-tag">Seu palpite</span>' : ''}
+        </button>
+      </div>
+
+      ${
+        v1.length > 0 || v2.length > 0
+          ? `
+            <div class="bet-voters-summary">
+              <div><strong>${escapeHtml(getShortName(c1.name))}:</strong> ${v1.length > 0 ? escapeHtml(v1.map(getShortName).join(', ')) : 'ninguém ainda'}</div>
+              <div><strong>${escapeHtml(getShortName(c2.name))}:</strong> ${v2.length > 0 ? escapeHtml(v2.map(getShortName).join(', ')) : 'ninguém ainda'}</div>
+            </div>
+          `
+          : ''
+      }
+
+      <div class="modal-actions-single">
+        <button type="button" id="bet-close-btn" class="btn btn-secondary">Fechar</button>
+      </div>
+    `,
+    { onClose },
+  );
+
+  modalRoot.querySelector('#bet-close-btn').addEventListener('click', close);
+
+  modalRoot.querySelectorAll('[data-bet-winner]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const winnerId = Number(btn.dataset.betWinner);
+      modalRoot.querySelectorAll('[data-bet-winner]').forEach((b) => {
+        b.disabled = true;
+      });
+      try {
+        const res = await api.betOnChallenge(challenge.id, winnerId);
+        close();
+        onSuccess?.(res.state);
+        const chosenName = winnerId === c1.id ? c1.name : c2.name;
+        onToast?.(`🎯 Palpite registrado em ${getShortName(chosenName)}!`);
+      } catch (error) {
+        onToast?.(error.message, true);
+        modalRoot.querySelectorAll('[data-bet-winner]').forEach((b) => {
+          b.disabled = false;
+        });
+      }
+    });
+  });
+}
