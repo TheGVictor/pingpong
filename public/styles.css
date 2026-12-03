@@ -2524,18 +2524,17 @@ body.modal-open {
 }
 
 .challenge-card-top {
-.avatar-xs {
-  width: 24px;
-  height: 24px;
-  font-size: 0.64rem;
-}
-
-.history-filter-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.avatar-xs {
+  width: 24px;
+  height: 24px;
+  font-size: 0.64rem;
 }
 
 .challenge-duel {
@@ -2802,6 +2801,18 @@ body.modal-open {
 }
 
 .chemistry-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.history-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   padding: 7px 11px;
   border-radius: var(--radius-sm);
   background: var(--primary-soft);
@@ -2844,6 +2855,14 @@ body.modal-open {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 9px 12px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .chemistry-delta {
@@ -3217,15 +3236,6 @@ body.modal-open {
 .challenge-bets-score .bets-x {
   font-size: 0.85rem;
   opacity: 0.85;
-}
-  padding: 9px 12px;
-  background: var(--surface-muted);
-  border-bottom: 1px solid var(--border);
-  font-size: 0.76rem;
-  font-weight: 800;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 
 .comparison-card-count {
