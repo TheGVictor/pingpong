@@ -181,6 +181,76 @@ export function validateMatchInput({ player1Id, player2Id, score1, score2, setti
   return { valid: true, winnerId, loserId, score1: s1, score2: s2 };
 }
 
+export function normalizeTeamPair(playerAId, playerBId) {
+  const a = Number(playerAId);
+  const b = Number(playerBId);
+  return a <= b ? [a, b] : [b, a];
+}
+
+export function getTeamKey(playerAId, playerBId) {
+  const [low, high] = normalizeTeamPair(playerAId, playerBId);
+  return `${low}:${high}`;
+}
+
+export function validateDoublesMatchInput({
+  team1Player1Id,
+  team1Player2Id,
+  team2Player1Id,
+  team2Player2Id,
+  score1,
+  score2,
+  settings = DEFAULT_SETTINGS,
+}) {
+  const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
+  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+    return {
+      valid: false,
+      code: 'INVALID_PLAYERS',
+      message: 'Selecione 4 jogadores válidos para a partida de duplas.',
+    };
+  }
+  if (new Set(ids).size !== 4) {
+    return {
+      valid: false,
+      code: 'DUPLICATE_PLAYER',
+      message: 'Os 4 jogadores da partida de duplas devem ser diferentes entre si.',
+    };
+  }
+
+  const scoreCheck = validateMatchInput({
+    player1Id: 1,
+    player2Id: 2,
+    score1,
+    score2,
+    settings,
+  });
+  if (!scoreCheck.valid) {
+    return scoreCheck;
+  }
+
+  return {
+    valid: true,
+    team1: [ids[0], ids[1]],
+    team2: [ids[2], ids[3]],
+    winningTeam: scoreCheck.score1 > scoreCheck.score2 ? 1 : 2,
+    score1: scoreCheck.score1,
+    score2: scoreCheck.score2,
+  };
+}
+
+export function validateChallengeInput({ challengerId, challengedId, message = '' }) {
+  const c1 = Number(challengerId);
+  const c2 = Number(challengedId);
+  if (!Number.isInteger(c1) || c1 <= 0 || !Number.isInteger(c2) || c2 <= 0) {
+    return { valid: false, message: 'Selecione desafiante e desafiado válidos.' };
+  }
+  if (c1 === c2) {
+    return { valid: false, message: 'Um jogador não pode desafiar a si mesmo.' };
+  }
+  const cleanMessage = String(message ?? '').trim().slice(0, 120);
+  return { valid: true, challengerId: c1, challengedId: c2, message: cleanMessage };
+}
+
 /**
  * Compute championship standings sorted by:
  * 1. Championship points (3 per win)
@@ -328,6 +398,398 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
   }));
 }
 
+export function computeDoublesStandings(players, doublesMatches, settings = DEFAULT_SETTINGS) {
+  const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const statsById = new Map();
+
+  for (const player of players) {
+    statsById.set(player.id, {
+      playerId: player.id,
+      name: player.name,
+      nickname: player.nickname || '',
+      color: player.color,
+      photoUrl: player.photoUrl || '',
+      active: Boolean(player.active),
+      played: 0,
+      wins: 0,
+      losses: 0,
+      pointsFor: 0,
+      pointsAgainst: 0,
+      pointDiff: 0,
+      championshipPoints: 0,
+      winRate: 0,
+      recentForm: [],
+      streak: 0,
+      streakType: null,
+      partners: new Map(),
+    });
+  }
+
+  const chronological = [...doublesMatches].sort((a, b) => {
+    const timeDiff = new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime();
+    return timeDiff !== 0 ? timeDiff : a.id - b.id;
+  });
+
+  const recordPartner = (playerStat, partnerId, won, pf, pa) => {
+    if (!playerStat.partners.has(partnerId)) {
+      playerStat.partners.set(partnerId, { partnerId, played: 0, wins: 0, losses: 0, pointDiff: 0 });
+    }
+    const p = playerStat.partners.get(partnerId);
+    p.played += 1;
+    if (won) p.wins += 1;
+    else p.losses += 1;
+    p.pointDiff += pf - pa;
+  };
+
+  for (const match of chronological) {
+    const t1p1 = statsById.get(match.team1Player1Id);
+    const t1p2 = statsById.get(match.team1Player2Id);
+    const t2p1 = statsById.get(match.team2Player1Id);
+    const t2p2 = statsById.get(match.team2Player2Id);
+    if (!t1p1 || !t1p2 || !t2p1 || !t2p2) continue;
+
+    const t1Won = match.score1 > match.score2;
+
+    for (const [stat, partnerId] of [
+      [t1p1, t1p2.playerId],
+      [t1p2, t1p1.playerId],
+    ]) {
+      stat.played += 1;
+      stat.pointsFor += match.score1;
+      stat.pointsAgainst += match.score2;
+      if (t1Won) {
+        stat.wins += 1;
+        stat.championshipPoints += pointsPerWin;
+        stat.recentForm.push('V');
+      } else {
+        stat.losses += 1;
+        stat.recentForm.push('D');
+      }
+      recordPartner(stat, partnerId, t1Won, match.score1, match.score2);
+    }
+
+    for (const [stat, partnerId] of [
+      [t2p1, t2p2.playerId],
+      [t2p2, t2p1.playerId],
+    ]) {
+      stat.played += 1;
+      stat.pointsFor += match.score2;
+      stat.pointsAgainst += match.score1;
+      if (!t1Won) {
+        stat.wins += 1;
+        stat.championshipPoints += pointsPerWin;
+        stat.recentForm.push('V');
+      } else {
+        stat.losses += 1;
+        stat.recentForm.push('D');
+      }
+      recordPartner(stat, partnerId, !t1Won, match.score2, match.score1);
+    }
+  }
+
+  const rows = [];
+  for (const row of statsById.values()) {
+    if (!row.active && row.played === 0) continue;
+    row.pointDiff = row.pointsFor - row.pointsAgainst;
+    row.winRate = row.played > 0 ? Math.round((row.wins / row.played) * 100) : 0;
+
+    if (row.recentForm.length > 0) {
+      const last = row.recentForm[row.recentForm.length - 1];
+      let count = 0;
+      for (let i = row.recentForm.length - 1; i >= 0; i -= 1) {
+        if (row.recentForm[i] === last) count += 1;
+        else break;
+      }
+      row.streakType = last;
+      row.streak = count;
+    }
+
+    const partnerList = [...row.partners.values()].sort(
+      (a, b) =>
+        b.wins / b.played - a.wins / a.played ||
+        b.wins - a.wins ||
+        b.pointDiff - a.pointDiff,
+    );
+    const bestPartner = partnerList[0] || null;
+
+    rows.push({
+      playerId: row.playerId,
+      name: row.name,
+      nickname: row.nickname,
+      color: row.color,
+      photoUrl: row.photoUrl,
+      active: row.active,
+      played: row.played,
+      wins: row.wins,
+      losses: row.losses,
+      pointsFor: row.pointsFor,
+      pointsAgainst: row.pointsAgainst,
+      pointDiff: row.pointDiff,
+      championshipPoints: row.championshipPoints,
+      winRate: row.winRate,
+      recentForm: row.recentForm.slice(-5),
+      streak: row.streak,
+      streakType: row.streakType,
+      partnerCount: partnerList.length,
+      bestPartnerId: bestPartner ? bestPartner.partnerId : null,
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (b.championshipPoints !== a.championshipPoints) {
+      return b.championshipPoints - a.championshipPoints;
+    }
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
+    if (b.pointsFor !== a.pointsFor) return b.pointsFor - a.pointsFor;
+    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  });
+
+  return rows.map((row, index) => ({
+    rank: index + 1,
+    ...row,
+  }));
+}
+
+export function classifyTeamChemistry({ played, winRate, avgPartnerWinRate }) {
+  const delta = Math.round(winRate - avgPartnerWinRate);
+  if (played < 2) {
+    return {
+      delta,
+      code: 'testing',
+      label: 'Em teste',
+      emoji: '🧪',
+      tone: 'neutral',
+      description: 'Joguem pelo menos 2 partidas juntos para medir a química.',
+    };
+  }
+  if (delta >= 15 || (winRate >= 75 && played >= 3 && delta >= 0)) {
+    return {
+      delta,
+      code: 'fire',
+      label: 'Sintonia Fina',
+      emoji: '🔥',
+      tone: 'high',
+      description: `Rendendo ${delta >= 0 ? `+${delta}%` : `${delta}%`} em relação à média individual nas duplas.`,
+    };
+  }
+  if (delta >= 5) {
+    return {
+      delta,
+      code: 'good',
+      label: 'Se Completam',
+      emoji: '⚡',
+      tone: 'good',
+      description: `Dupla entrosada (+${delta}% acima da média individual).`,
+    };
+  }
+  if (delta <= -15 || (winRate <= 25 && played >= 3 && delta <= 0)) {
+    return {
+      delta,
+      code: 'clash',
+      label: 'Água e Óleo',
+      emoji: '💥',
+      tone: 'low',
+      description: `${delta}% abaixo da média individual — melhor testar outras parcerias!`,
+    };
+  }
+  if (delta <= -5) {
+    return {
+      delta,
+      code: 'warn',
+      label: 'Descompasso',
+      emoji: '😬',
+      tone: 'warn',
+      description: `Rendimento ${delta}% abaixo da média individual nas duplas.`,
+    };
+  }
+  return {
+    delta,
+    code: 'balanced',
+    label: 'Equilibrada',
+    emoji: '🤝',
+    tone: 'neutral',
+    description: 'Rendimento dentro da média individual dos dois jogadores.',
+  };
+}
+
+export function computeDoublesTeams(
+  players,
+  doublesMatches,
+  doublesStandings = null,
+  settings = DEFAULT_SETTINGS,
+) {
+  const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const playerMap = new Map(players.map((p) => [p.id, p]));
+  const standings = doublesStandings || computeDoublesStandings(players, doublesMatches, settings);
+  const standingById = new Map(standings.map((s) => [s.playerId, s]));
+
+  const teamsMap = new Map();
+  const chronological = [...doublesMatches].sort((a, b) => {
+    const timeDiff = new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime();
+    return timeDiff !== 0 ? timeDiff : a.id - b.id;
+  });
+
+  const ensureTeam = (idA, idB) => {
+    const [p1Id, p2Id] = normalizeTeamPair(idA, idB);
+    const key = `${p1Id}:${p2Id}`;
+    if (!teamsMap.has(key)) {
+      const p1 = playerMap.get(p1Id);
+      const p2 = playerMap.get(p2Id);
+      teamsMap.set(key, {
+        teamKey: key,
+        player1Id: p1Id,
+        player2Id: p2Id,
+        player1Name: p1?.name ?? 'Jogador removido',
+        player2Name: p2?.name ?? 'Jogador removido',
+        player1Color: p1?.color ?? '#64748b',
+        player2Color: p2?.color ?? '#64748b',
+        player1PhotoUrl: p1?.photoUrl ?? '',
+        player2PhotoUrl: p2?.photoUrl ?? '',
+        played: 0,
+        wins: 0,
+        losses: 0,
+        pointsFor: 0,
+        pointsAgainst: 0,
+        pointDiff: 0,
+        championshipPoints: 0,
+        winRate: 0,
+        recentForm: [],
+        streak: 0,
+        streakType: null,
+        lastPlayedAt: null,
+      });
+    }
+    return teamsMap.get(key);
+  };
+
+  for (const m of chronological) {
+    const t1 = ensureTeam(m.team1Player1Id, m.team1Player2Id);
+    const t2 = ensureTeam(m.team2Player1Id, m.team2Player2Id);
+    const t1Won = m.score1 > m.score2;
+
+    t1.played += 1;
+    t2.played += 1;
+    t1.pointsFor += m.score1;
+    t1.pointsAgainst += m.score2;
+    t2.pointsFor += m.score2;
+    t2.pointsAgainst += m.score1;
+    t1.lastPlayedAt = m.playedAt;
+    t2.lastPlayedAt = m.playedAt;
+
+    if (t1Won) {
+      t1.wins += 1;
+      t1.championshipPoints += pointsPerWin;
+      t1.recentForm.push('V');
+      t2.losses += 1;
+      t2.recentForm.push('D');
+    } else {
+      t2.wins += 1;
+      t2.championshipPoints += pointsPerWin;
+      t2.recentForm.push('V');
+      t1.losses += 1;
+      t1.recentForm.push('D');
+    }
+  }
+
+  const teams = [];
+  for (const team of teamsMap.values()) {
+    team.pointDiff = team.pointsFor - team.pointsAgainst;
+    team.winRate = team.played > 0 ? Math.round((team.wins / team.played) * 100) : 0;
+
+    if (team.recentForm.length > 0) {
+      const last = team.recentForm[team.recentForm.length - 1];
+      let count = 0;
+      for (let i = team.recentForm.length - 1; i >= 0; i -= 1) {
+        if (team.recentForm[i] === last) count += 1;
+        else break;
+      }
+      team.streakType = last;
+      team.streak = count;
+    }
+    team.recentForm = team.recentForm.slice(-5);
+
+    const p1Rate = standingById.get(team.player1Id)?.winRate ?? team.winRate;
+    const p2Rate = standingById.get(team.player2Id)?.winRate ?? team.winRate;
+    const avgPartnerWinRate = Math.round((p1Rate + p2Rate) / 2);
+    team.avgPartnerWinRate = avgPartnerWinRate;
+    team.chemistry = classifyTeamChemistry({
+      played: team.played,
+      winRate: team.winRate,
+      avgPartnerWinRate,
+    });
+
+    teams.push(team);
+  }
+
+  teams.sort((a, b) => {
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+    if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
+    return b.played - a.played;
+  });
+
+  return teams;
+}
+
+export function computeDoublesTeamRivalries(teamKey, doublesMatches = [], doublesTeams = []) {
+  const teamsByKey = new Map(doublesTeams.map((t) => [t.teamKey, t]));
+  const oppMap = new Map();
+
+  const sorted = [...doublesMatches].sort(
+    (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
+  );
+
+  for (const m of sorted) {
+    const k1 = m.team1Key || getTeamKey(m.team1Player1Id, m.team1Player2Id);
+    const k2 = m.team2Key || getTeamKey(m.team2Player1Id, m.team2Player2Id);
+    if (k1 !== teamKey && k2 !== teamKey) continue;
+
+    const isTeam1 = k1 === teamKey;
+    const oppKey = isTeam1 ? k2 : k1;
+    const myScore = isTeam1 ? m.score1 : m.score2;
+    const oppScore = isTeam1 ? m.score2 : m.score1;
+    const won = myScore > oppScore;
+
+    if (!oppMap.has(oppKey)) {
+      const oppTeam = teamsByKey.get(oppKey) || null;
+      oppMap.set(oppKey, {
+        opponentTeamKey: oppKey,
+        opponentTeam: oppTeam,
+        wins: 0,
+        losses: 0,
+        pointsFor: 0,
+        pointsAgainst: 0,
+        pointDiff: 0,
+        totalMatches: 0,
+        lastPlayedAt: m.playedAt,
+        matches: [],
+      });
+    }
+
+    const entry = oppMap.get(oppKey);
+    entry.totalMatches += 1;
+    if (won) entry.wins += 1;
+    else entry.losses += 1;
+    entry.pointsFor += myScore;
+    entry.pointsAgainst += oppScore;
+    entry.pointDiff = entry.pointsFor - entry.pointsAgainst;
+    entry.matches.push({
+      ...m,
+      myScore,
+      oppScore,
+      won,
+    });
+  }
+
+  return [...oppMap.values()].sort(
+    (a, b) =>
+      b.totalMatches - a.totalMatches ||
+      Math.abs(b.wins - b.losses) - Math.abs(a.wins - a.losses) ||
+      new Date(b.lastPlayedAt).getTime() - new Date(a.lastPlayedAt).getTime(),
+  );
+}
+
 export function computeHeadToHead(playerAId, playerBId, matches) {
   const relevant = matches
     .filter(
@@ -375,7 +837,13 @@ function hashString(input) {
 /**
  * Deterministic lightweight state fingerprint for client change detection.
  */
-export function computeStateRevision({ settings = DEFAULT_SETTINGS, players = [], matches = [] }) {
+export function computeStateRevision({
+  settings = DEFAULT_SETTINGS,
+  players = [],
+  matches = [],
+  doublesMatches = [],
+  challenges = [],
+}) {
   const playerDigest = [...players]
     .sort((a, b) => a.id - b.id)
     .map(
@@ -392,8 +860,21 @@ export function computeStateRevision({ settings = DEFAULT_SETTINGS, players = []
     )
     .join('|');
 
+  const doublesDigest = [...doublesMatches]
+    .sort((a, b) => a.id - b.id)
+    .map(
+      (m) =>
+        `${m.id}:${m.team1Player1Id}+${m.team1Player2Id}-${m.team2Player1Id}+${m.team2Player2Id}:${m.score1}x${m.score2}:${m.playedAt}:${m.notes || ''}`,
+    )
+    .join('|');
+
+  const challengesDigest = [...challenges]
+    .sort((a, b) => a.id - b.id)
+    .map((c) => `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.matchId || ''}:${c.message || ''}`)
+    .join('|');
+
   const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
-  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}`)}`;
+  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}`)}`;
 }
 
 /**
@@ -403,6 +884,8 @@ export function buildChampionshipSnapshot({
   settings,
   players,
   matches,
+  doublesMatches = [],
+  challenges = [],
   storageMode = 'sqlite',
   revision = null,
 }) {
@@ -427,8 +910,48 @@ export function buildChampionshipSnapshot({
       };
     });
 
+  const enrichedDoublesMatches = [...doublesMatches]
+    .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id)
+    .map((m) => {
+      const t1p1 = playerMap.get(m.team1Player1Id);
+      const t1p2 = playerMap.get(m.team1Player2Id);
+      const t2p1 = playerMap.get(m.team2Player1Id);
+      const t2p2 = playerMap.get(m.team2Player2Id);
+      return {
+        ...m,
+        team1Key: getTeamKey(m.team1Player1Id, m.team1Player2Id),
+        team2Key: getTeamKey(m.team2Player1Id, m.team2Player2Id),
+        team1Player1Name: t1p1?.name ?? 'Jogador removido',
+        team1Player2Name: t1p2?.name ?? 'Jogador removido',
+        team2Player1Name: t2p1?.name ?? 'Jogador removido',
+        team2Player2Name: t2p2?.name ?? 'Jogador removido',
+        winningTeam: m.score1 > m.score2 ? 1 : 2,
+        addedByUserId: m.addedByUserId ?? null,
+        addedByName: m.addedByName || '',
+      };
+    });
+
+  const enrichedChallenges = [...challenges]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id)
+    .map((c) => {
+      const challenger = playerMap.get(c.challengerId);
+      const challenged = playerMap.get(c.challengedId);
+      return {
+        ...c,
+        challengerName: challenger?.name ?? 'Jogador removido',
+        challengerColor: challenger?.color ?? '#64748b',
+        challengerPhotoUrl: challenger?.photoUrl ?? '',
+        challengedName: challenged?.name ?? 'Jogador removido',
+        challengedColor: challenged?.color ?? '#64748b',
+        challengedPhotoUrl: challenged?.photoUrl ?? '',
+      };
+    });
+
   const standings = computeStandings(players, matches, settings);
   const standingsById = new Map(standings.map((row) => [row.playerId, row]));
+
+  const doublesStandings = computeDoublesStandings(players, doublesMatches, settings);
+  const doublesTeams = computeDoublesTeams(players, doublesMatches, doublesStandings, settings);
 
   const enrichedPlayers = players.map((p) => {
     const stats = standingsById.get(p.id);
@@ -447,10 +970,16 @@ export function buildChampionshipSnapshot({
 
   return {
     storageMode,
-    revision: revision || computeStateRevision({ settings, players, matches }),
+    revision:
+      revision ||
+      computeStateRevision({ settings, players, matches, doublesMatches, challenges }),
     settings,
     players: enrichedPlayers,
     matches: enrichedMatches,
     standings,
+    doublesMatches: enrichedDoublesMatches,
+    doublesStandings,
+    doublesTeams,
+    challenges: enrichedChallenges,
   };
 }

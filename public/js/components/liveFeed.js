@@ -172,11 +172,11 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
           type="button"
           class="flashcard-body"
           data-flash-action
-          title="${fact.focusPlayerId ? 'Ver perfil do jogador' : 'Ver todos os fatos'}"
+          title="${fact.focusTeamKey ? 'Ver detalhes da dupla' : fact.focusPlayerId ? 'Ver perfil do jogador' : 'Ver todos os fatos'}"
         >
           <span class="flashcard-text">${escapeHtml(fact.text)}</span>
           <span class="flashcard-cta">
-            ${fact.focusPlayerId ? 'Ver perfil ›' : 'Todos os fatos ›'}
+            ${fact.focusTeamKey ? 'Ver dupla ›' : fact.focusPlayerId ? 'Ver perfil ›' : 'Todos os fatos ›'}
           </span>
         </button>
 
@@ -205,8 +205,8 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
       onOpenAllFacts?.(facts);
     });
     hostEl.querySelector('[data-flash-action]')?.addEventListener('click', () => {
-      if (fact.focusPlayerId) {
-        onOpenPlayer?.(fact.focusPlayerId);
+      if (fact.focusTeamKey || fact.focusPlayerId) {
+        onOpenPlayer?.(fact.focusPlayerId, fact);
       } else {
         onOpenAllFacts?.(facts);
       }

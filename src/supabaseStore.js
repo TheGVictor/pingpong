@@ -5,6 +5,8 @@ import {
   normalizeName,
   sanitizePhotoUrl,
   toNameKey,
+  validateChallengeInput,
+  validateDoublesMatchInput,
   validateMatchInput,
   validateSettings,
 } from './rules.js';
@@ -36,6 +38,42 @@ function mapMatchRow(row, attrMap = null) {
     createdAt: row.created_at,
     addedByUserId: attr?.userId ?? null,
     addedByName: attr?.name || '',
+  };
+}
+
+function mapDoublesMatchRow(row, attrMap = null) {
+  if (!row) return null;
+  const attr = attrMap?.[String(row.id)] || null;
+  return {
+    id: Number(row.id),
+    team1Player1Id: Number(row.team1_player1_id),
+    team1Player2Id: Number(row.team1_player2_id),
+    team2Player1Id: Number(row.team2_player1_id),
+    team2Player2Id: Number(row.team2_player2_id),
+    score1: Number(row.score1),
+    score2: Number(row.score2),
+    notes: row.notes || '',
+    playedAt: row.played_at,
+    createdAt: row.created_at,
+    addedByUserId: attr?.userId ?? null,
+    addedByName: attr?.name || '',
+  };
+}
+
+function mapChallengeRow(row, attrMap = null) {
+  if (!row) return null;
+  const attr = attrMap?.[String(row.id)] || null;
+  return {
+    id: Number(row.id),
+    challengerId: Number(row.challenger_id),
+    challengedId: Number(row.challenged_id),
+    message: row.message || '',
+    status: row.status || 'open',
+    matchId: row.match_id ? Number(row.match_id) : null,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at || null,
+    createdByUserId: attr?.userId ?? null,
+    createdByName: attr?.name || '',
   };
 }
 
@@ -599,6 +637,8 @@ export function createSupabaseStore({ url, key }) {
       await saveMatchAttributionMap(attrMap);
     }
 
+    await resolveOpenChallengesForMatch(p1.id, p2.id, Number(inserted.id)).catch(() => {});
+
     await touchRevision();
 
     return { match: mapMatchRow(inserted, attrMap) };
@@ -694,6 +734,434 @@ export function createSupabaseStore({ url, key }) {
     await saveMatchAttributionMap({});
     await touchRevision();
     return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
+  }
+
+  function isMissingRelationError(error) {
+    return (
+      error?.status === 404 ||
+      error?.pgCode === 'PGRST205' ||
+      error?.pgCode === '42P01' ||
+      /Could not find the table|relation .* does not exist/i.test(error?.message || '')
+    );
+  }
+
+  async function readSettingsJson(key, fallback = []) {
+    try {
+      const rows = await restRequest(`/settings?key=eq.${encodeURIComponent(key)}&select=value&limit=1`);
+      if (Array.isArray(rows) && rows[0]?.value !== undefined && rows[0]?.value !== null) {
+        return rows[0].value;
+      }
+    } catch {
+      // Ignore
+    }
+    return fallback;
+  }
+
+  async function writeSettingsJson(key, value) {
+    await restRequest('/settings?on_conflict=key', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=minimal',
+      body: {
+        key,
+        value,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async function listDoublesMatches() {
+    try {
+      const [rows, attrMap] = await Promise.all([
+        restRequest(
+          '/doubles_matches?select=id,team1_player1_id,team1_player2_id,team2_player1_id,team2_player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
+        ),
+        readSettingsJson('doubles_attribution', {}),
+      ]);
+      return (rows || []).map((r) => mapDoublesMatchRow(r, attrMap));
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('doubles_matches_store', []);
+      return Array.isArray(list) ? list : [];
+    }
+  }
+
+  async function createDoublesMatch({
+    team1Player1Id,
+    team1Player2Id,
+    team2Player1Id,
+    team2Player2Id,
+    score1,
+    score2,
+    notes = '',
+    playedAt,
+    addedBy = null,
+  }) {
+    const settings = await getSettings();
+    const validation = validateDoublesMatchInput({
+      team1Player1Id,
+      team1Player2Id,
+      team2Player1Id,
+      team2Player2Id,
+      score1,
+      score2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
+    const playersList = await Promise.all(ids.map((id) => getPlayerById(id)));
+    if (playersList.some((p) => !p)) {
+      return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt = normalizePlayedAt(playedAt);
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
+
+    try {
+      const rows = await restRequest('/doubles_matches', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: {
+          team1_player1_id: ids[0],
+          team1_player2_id: ids[1],
+          team2_player1_id: ids[2],
+          team2_player2_id: ids[3],
+          score1: validation.score1,
+          score2: validation.score2,
+          notes: cleanNotes,
+          played_at: normalizedPlayedAt,
+        },
+      });
+      const inserted = rows[0];
+      let attrMap = null;
+      if (addedBy?.name) {
+        attrMap = await readSettingsJson('doubles_attribution', {});
+        attrMap[String(inserted.id)] = {
+          userId: addedBy.userId ?? null,
+          name: normalizeName(addedBy.name),
+        };
+        await writeSettingsJson('doubles_attribution', attrMap).catch(() => {});
+      }
+      await touchRevision();
+      return { doublesMatch: mapDoublesMatchRow(inserted, attrMap) };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('doubles_matches_store', []);
+      const arr = Array.isArray(list) ? list : [];
+      const nextId = arr.reduce((acc, m) => Math.max(acc, Number(m.id) || 0), 0) + 1;
+      const item = {
+        id: nextId,
+        team1Player1Id: ids[0],
+        team1Player2Id: ids[1],
+        team2Player1Id: ids[2],
+        team2Player2Id: ids[3],
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: cleanNotes,
+        playedAt: normalizedPlayedAt,
+        createdAt: new Date().toISOString(),
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+      };
+      arr.unshift(item);
+      await writeSettingsJson('doubles_matches_store', arr);
+      await touchRevision();
+      return { doublesMatch: item };
+    }
+  }
+
+  async function updateDoublesMatch(id, patch) {
+    const all = await listDoublesMatches();
+    const current = all.find((m) => m.id === Number(id));
+    if (!current) {
+      return { error: 'Partida de duplas não encontrada.', status: 404 };
+    }
+
+    const nextT1P1 = patch.team1Player1Id ?? current.team1Player1Id;
+    const nextT1P2 = patch.team1Player2Id ?? current.team1Player2Id;
+    const nextT2P1 = patch.team2Player1Id ?? current.team2Player1Id;
+    const nextT2P2 = patch.team2Player2Id ?? current.team2Player2Id;
+    const nextScore1 = patch.score1 ?? current.score1;
+    const nextScore2 = patch.score2 ?? current.score2;
+    const settings = await getSettings();
+
+    const validation = validateDoublesMatchInput({
+      team1Player1Id: nextT1P1,
+      team1Player2Id: nextT1P2,
+      team2Player1Id: nextT2P1,
+      team2Player2Id: nextT2P2,
+      score1: nextScore1,
+      score2: nextScore2,
+      settings,
+    });
+    if (!validation.valid) {
+      return { error: validation.message, code: validation.code, status: 400 };
+    }
+
+    const ids = [nextT1P1, nextT1P2, nextT2P1, nextT2P2].map(Number);
+    const playersList = await Promise.all(ids.map((pid) => getPlayerById(pid)));
+    if (playersList.some((p) => !p)) {
+      return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+    }
+
+    const normalizedPlayedAt =
+      patch.playedAt !== undefined ? normalizePlayedAt(patch.playedAt) : current.playedAt;
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+
+    const nextNotes =
+      patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
+
+    try {
+      const [rows, attrMap] = await Promise.all([
+        restRequest(`/doubles_matches?id=eq.${current.id}`, {
+          method: 'PATCH',
+          prefer: 'return=representation',
+          body: {
+            team1_player1_id: ids[0],
+            team1_player2_id: ids[1],
+            team2_player1_id: ids[2],
+            team2_player2_id: ids[3],
+            score1: validation.score1,
+            score2: validation.score2,
+            notes: nextNotes,
+            played_at: normalizedPlayedAt,
+          },
+        }),
+        readSettingsJson('doubles_attribution', {}),
+      ]);
+      await touchRevision();
+      return { doublesMatch: mapDoublesMatchRow(rows[0], attrMap) };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('doubles_matches_store', []);
+      const arr = Array.isArray(list) ? list : [];
+      const idx = arr.findIndex((m) => Number(m.id) === current.id);
+      if (idx === -1) return { error: 'Partida de duplas não encontrada.', status: 404 };
+      arr[idx] = {
+        ...arr[idx],
+        team1Player1Id: ids[0],
+        team1Player2Id: ids[1],
+        team2Player1Id: ids[2],
+        team2Player2Id: ids[3],
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: nextNotes,
+        playedAt: normalizedPlayedAt,
+      };
+      await writeSettingsJson('doubles_matches_store', arr);
+      await touchRevision();
+      return { doublesMatch: arr[idx] };
+    }
+  }
+
+  async function deleteDoublesMatch(id) {
+    const all = await listDoublesMatches();
+    const current = all.find((m) => m.id === Number(id));
+    if (!current) {
+      return { error: 'Partida de duplas não encontrada.', status: 404 };
+    }
+    try {
+      await restRequest(`/doubles_matches?id=eq.${current.id}`, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      });
+      await touchRevision();
+      return { deleted: current };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('doubles_matches_store', []);
+      const arr = (Array.isArray(list) ? list : []).filter((m) => Number(m.id) !== current.id);
+      await writeSettingsJson('doubles_matches_store', arr);
+      await touchRevision();
+      return { deleted: current };
+    }
+  }
+
+  async function resetDoublesMatches() {
+    try {
+      const deletedRows = await restRequest('/doubles_matches?id=gt.0', {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      });
+      await writeSettingsJson('doubles_attribution', {}).catch(() => {});
+      await touchRevision();
+      return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('doubles_matches_store', []);
+      const count = Array.isArray(list) ? list.length : 0;
+      await writeSettingsJson('doubles_matches_store', []);
+      await touchRevision();
+      return { removedCount: count };
+    }
+  }
+
+  async function listChallenges() {
+    try {
+      const [rows, attrMap] = await Promise.all([
+        restRequest(
+          '/challenges?select=id,challenger_id,challenged_id,message,status,match_id,created_at,resolved_at&order=created_at.desc,id.desc',
+        ),
+        readSettingsJson('challenges_attribution', {}),
+      ]);
+      return (rows || []).map((r) => mapChallengeRow(r, attrMap));
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('challenges_store', []);
+      return Array.isArray(list) ? list : [];
+    }
+  }
+
+  async function resolveOpenChallengesForMatch(p1Id, p2Id, matchId) {
+    const now = new Date().toISOString();
+    try {
+      const openRows = await restRequest(
+        `/challenges?status=eq.open&or=(and(challenger_id.eq.${p1Id},challenged_id.eq.${p2Id}),and(challenger_id.eq.${p2Id},challenged_id.eq.${p1Id}))&select=id`,
+      );
+      if (Array.isArray(openRows) && openRows.length > 0) {
+        for (const row of openRows) {
+          await restRequest(`/challenges?id=eq.${row.id}`, {
+            method: 'PATCH',
+            body: { status: 'completed', match_id: matchId, resolved_at: now },
+          });
+        }
+      }
+    } catch (error) {
+      if (!isMissingRelationError(error)) return;
+      const list = await readSettingsJson('challenges_store', []);
+      if (!Array.isArray(list) || list.length === 0) return;
+      let changed = false;
+      for (const c of list) {
+        if (
+          c.status === 'open' &&
+          ((c.challengerId === p1Id && c.challengedId === p2Id) ||
+            (c.challengerId === p2Id && c.challengedId === p1Id))
+        ) {
+          c.status = 'completed';
+          c.matchId = matchId;
+          c.resolvedAt = now;
+          changed = true;
+        }
+      }
+      if (changed) await writeSettingsJson('challenges_store', list);
+    }
+  }
+
+  async function createChallenge({ challengerId, challengedId, message = '', addedBy = null }) {
+    const validation = validateChallengeInput({ challengerId, challengedId, message });
+    if (!validation.valid) {
+      return { error: validation.message, status: 400 };
+    }
+    const [p1, p2] = await Promise.all([
+      getPlayerById(validation.challengerId),
+      getPlayerById(validation.challengedId),
+    ]);
+    if (!p1 || !p2) {
+      return { error: 'Jogador não encontrado para o desafio.', status: 404 };
+    }
+
+    const existing = await listChallenges();
+    const openMatch = existing.find(
+      (c) =>
+        c.status === 'open' &&
+        ((c.challengerId === p1.id && c.challengedId === p2.id) ||
+          (c.challengerId === p2.id && c.challengedId === p1.id)),
+    );
+    if (openMatch) {
+      return {
+        error: `Já existe um desafio aberto entre ${p1.name} e ${p2.name}!`,
+        status: 409,
+      };
+    }
+
+    try {
+      const rows = await restRequest('/challenges', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: {
+          challenger_id: p1.id,
+          challenged_id: p2.id,
+          message: validation.message,
+          status: 'open',
+        },
+      });
+      const inserted = rows[0];
+      let attrMap = null;
+      if (addedBy?.name) {
+        attrMap = await readSettingsJson('challenges_attribution', {});
+        attrMap[String(inserted.id)] = {
+          userId: addedBy.userId ?? null,
+          name: normalizeName(addedBy.name),
+        };
+        await writeSettingsJson('challenges_attribution', attrMap).catch(() => {});
+      }
+      await touchRevision();
+      return { challenge: mapChallengeRow(inserted, attrMap) };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('challenges_store', []);
+      const arr = Array.isArray(list) ? list : [];
+      const nextId = arr.reduce((acc, c) => Math.max(acc, Number(c.id) || 0), 0) + 1;
+      const item = {
+        id: nextId,
+        challengerId: p1.id,
+        challengedId: p2.id,
+        message: validation.message,
+        status: 'open',
+        matchId: null,
+        createdAt: new Date().toISOString(),
+        resolvedAt: null,
+        createdByUserId: addedBy?.userId ?? null,
+        createdByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+      };
+      arr.unshift(item);
+      await writeSettingsJson('challenges_store', arr);
+      await touchRevision();
+      return { challenge: item };
+    }
+  }
+
+  async function cancelChallenge(id) {
+    const all = await listChallenges();
+    const current = all.find((c) => c.id === Number(id));
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    try {
+      const [rows, attrMap] = await Promise.all([
+        restRequest(`/challenges?id=eq.${current.id}`, {
+          method: 'PATCH',
+          prefer: 'return=representation',
+          body: { status: 'cancelled', resolved_at: now },
+        }),
+        readSettingsJson('challenges_attribution', {}),
+      ]);
+      await touchRevision();
+      return { challenge: mapChallengeRow(rows[0], attrMap) };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('challenges_store', []);
+      const arr = Array.isArray(list) ? list : [];
+      const idx = arr.findIndex((c) => Number(c.id) === current.id);
+      if (idx === -1) return { error: 'Desafio não encontrado.', status: 404 };
+      arr[idx].status = 'cancelled';
+      arr[idx].resolvedAt = now;
+      await writeSettingsJson('challenges_store', arr);
+      await touchRevision();
+      return { challenge: arr[idx] };
+    }
   }
 
   async function importSnapshot(snapshot) {
@@ -864,6 +1332,14 @@ export function createSupabaseStore({ url, key }) {
     updateMatch,
     deleteMatch,
     resetMatches,
+    listDoublesMatches,
+    createDoublesMatch,
+    updateDoublesMatch,
+    deleteDoublesMatch,
+    resetDoublesMatches,
+    listChallenges,
+    createChallenge,
+    cancelChallenge,
     importSnapshot,
     getUserByEmail,
     upsertUser,

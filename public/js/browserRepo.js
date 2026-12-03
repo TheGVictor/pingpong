@@ -65,15 +65,19 @@ export function createBrowserStore() {
   }
 
   async function buildState() {
-    const [settings, players, matches] = await Promise.all([
+    const [settings, players, matches, doublesMatches, challenges] = await Promise.all([
       repo.getSettings(),
       repo.listPlayers(),
       repo.listMatches(),
+      repo.listDoublesMatches(),
+      repo.listChallenges(),
     ]);
     return buildChampionshipSnapshot({
       settings,
       players,
       matches,
+      doublesMatches,
+      challenges,
       storageMode: 'browser',
     });
   }
@@ -295,6 +299,42 @@ export function createBrowserStore() {
     async resetMatches() {
       const result = await repo.resetMatches();
       return { ...result, state: await buildState() };
+    },
+    async createDoublesMatch(payload) {
+      const me = await getAuthMe();
+      const result = assertOk(
+        await repo.createDoublesMatch({
+          ...payload,
+          addedBy: me.user ? { userId: me.user.id, name: me.user.name } : null,
+        }),
+      );
+      return { doublesMatch: result.doublesMatch, state: await buildState() };
+    },
+    async updateDoublesMatch(id, payload) {
+      const result = assertOk(await repo.updateDoublesMatch(id, payload));
+      return { doublesMatch: result.doublesMatch, state: await buildState() };
+    },
+    async deleteDoublesMatch(id) {
+      const result = assertOk(await repo.deleteDoublesMatch(id));
+      return { ...result, state: await buildState() };
+    },
+    async resetDoublesMatches() {
+      const result = await repo.resetDoublesMatches();
+      return { ...result, state: await buildState() };
+    },
+    async createChallenge(payload) {
+      const me = await getAuthMe();
+      const result = assertOk(
+        await repo.createChallenge({
+          ...payload,
+          addedBy: me.user ? { userId: me.user.id, name: me.user.name } : null,
+        }),
+      );
+      return { challenge: result.challenge, state: await buildState() };
+    },
+    async cancelChallenge(id) {
+      const result = assertOk(await repo.cancelChallenge(id));
+      return { challenge: result.challenge, state: await buildState() };
     },
     async importSnapshot(snapshot) {
       const result = assertOk(await repo.importSnapshot(snapshot));

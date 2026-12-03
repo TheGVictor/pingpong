@@ -142,10 +142,12 @@ function parsePositiveId(segment) {
  * Assemble complete championship state snapshot for the frontend.
  */
 export async function buildStatePayload(db, options = {}) {
-  const [settings, players, matches, dbRevision] = await Promise.all([
+  const [settings, players, matches, doublesMatches, challenges, dbRevision] = await Promise.all([
     db.getSettings(),
     db.listPlayers(),
     db.listMatches(),
+    typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
+    typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
     Promise.resolve()
       .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
       .catch(() => null),
@@ -155,6 +157,8 @@ export async function buildStatePayload(db, options = {}) {
     settings,
     players,
     matches,
+    doublesMatches,
+    challenges,
     storageMode: db.storageMode || 'sqlite',
     revision: dbRevision || undefined,
   });
@@ -667,6 +671,156 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
       const matches = await db.listMatches();
       sendJson(res, 200, computeHeadToHead(playerA, playerB, matches));
+      return true;
+    }
+
+    if (pathname === '/api/doubles-matches' && method === 'GET') {
+      const state = await buildStatePayload(db, options);
+      sendJson(res, 200, { doublesMatches: state.doublesMatches });
+      return true;
+    }
+
+    if (pathname === '/api/doubles-matches' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const body = await readJsonBody(req);
+      const result = await db.createDoublesMatch({
+        ...body,
+        addedBy: { userId: authUser.id, name: authUser.name },
+      });
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error, code: result.code });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        201,
+        { doublesMatch: result.doublesMatch },
+        db,
+        options,
+        'doubles:created',
+      );
+      return true;
+    }
+
+    if (pathname === '/api/doubles-matches/reset' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const body = await readJsonBody(req);
+      if (body.confirm !== true) {
+        sendJson(res, 400, {
+          error: 'Confirmação explícita obrigatória para zerar partidas de duplas.',
+        });
+        return true;
+      }
+      const result = await db.resetDoublesMatches();
+      await sendMutationState(
+        res,
+        200,
+        { removedCount: result.removedCount },
+        db,
+        options,
+        'doubles:reset',
+      );
+      return true;
+    }
+
+    if (pathname.startsWith('/api/doubles-matches/')) {
+      const id = parsePositiveId(pathname.slice('/api/doubles-matches/'.length));
+      if (!id) {
+        sendJson(res, 400, { error: 'ID de partida de duplas inválido.' });
+        return true;
+      }
+      if (method === 'PATCH' || method === 'PUT') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
+        const body = await readJsonBody(req);
+        const result = await db.updateDoublesMatch(id, body);
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error, code: result.code });
+          return true;
+        }
+        await sendMutationState(
+          res,
+          200,
+          { doublesMatch: result.doublesMatch },
+          db,
+          options,
+          'doubles:updated',
+        );
+        return true;
+      }
+      if (method === 'DELETE') {
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
+        const result = await db.deleteDoublesMatch(id);
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error });
+          return true;
+        }
+        await sendMutationState(
+          res,
+          200,
+          { deleted: result.deleted },
+          db,
+          options,
+          'doubles:deleted',
+        );
+        return true;
+      }
+    }
+
+    if (pathname === '/api/challenges' && method === 'GET') {
+      const state = await buildStatePayload(db, options);
+      sendJson(res, 200, { challenges: state.challenges });
+      return true;
+    }
+
+    if (pathname === '/api/challenges' && method === 'POST') {
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const body = await readJsonBody(req);
+      const result = await db.createChallenge({
+        ...body,
+        addedBy: { userId: authUser.id, name: authUser.name },
+      });
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        201,
+        { challenge: result.challenge },
+        db,
+        options,
+        'challenge:created',
+      );
+      return true;
+    }
+
+    if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/cancel') && method === 'POST') {
+      const idPart = pathname.slice('/api/challenges/'.length, -'/cancel'.length);
+      const id = parsePositiveId(idPart);
+      if (!id) {
+        sendJson(res, 400, { error: 'ID de desafio inválido.' });
+        return true;
+      }
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const result = await db.cancelChallenge(id);
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        200,
+        { challenge: result.challenge },
+        db,
+        options,
+        'challenge:cancelled',
+      );
       return true;
     }
 
