@@ -1753,3 +1753,417 @@ button {
     bottom: 24px;
   }
 }
+
+.profiles-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Live Marquee Bar */
+.live-marquee-bar {
+  background: #071936;
+  color: #e2e8f0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.live-marquee-bar[hidden] {
+  display: none;
+}
+
+.live-marquee-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 5px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.live-status-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.live-status-pill.is-reconnecting {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.live-status-pill.is-offline {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.live-status-pill.is-local {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0 rgba(110, 231, 183, 0.65);
+  animation: livePulse 1.8s infinite;
+}
+
+.live-status-pill.is-offline .live-dot {
+  animation: none;
+}
+
+@keyframes livePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(110, 231, 183, 0.65);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(110, 231, 183, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(110, 231, 183, 0);
+  }
+}
+
+.marquee-viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  animation: pingpongMarquee var(--marquee-duration, 28s) linear infinite;
+}
+
+.marquee-viewport:hover .marquee-track,
+.marquee-viewport:active .marquee-track {
+  animation-play-state: paused;
+}
+
+.marquee-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 14px;
+}
+
+.marquee-item {
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+}
+
+.marquee-item:hover {
+  color: #fdba74;
+}
+
+.marquee-sep {
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 0.75rem;
+}
+
+@keyframes pingpongMarquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Interactive Funny Facts Flash Cards */
+.flashcard-shell {
+  background: linear-gradient(145deg, #0b2957 0%, #134084 100%);
+  color: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: 12px 14px 10px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.flashcard-shell.tone-roast {
+  background: linear-gradient(145deg, #431407 0%, #9a3412 100%);
+}
+
+.flashcard-shell.tone-epic {
+  background: linear-gradient(145deg, #3b0764 0%, #6b21a8 100%);
+}
+
+.flashcard-shell.tone-streak {
+  background: linear-gradient(145deg, #064e3b 0%, #047857 100%);
+}
+
+.flashcard-shell.tone-rivalry {
+  background: linear-gradient(145deg, #1e1b4b 0%, #3730a3 100%);
+}
+
+.flashcard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flashcard-badges {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.flashcard-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.flashcard-headline {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flashcard-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.flashcard-counter {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+  margin-right: 2px;
+}
+
+.flashcard-nav-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 0.96rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+}
+
+.flashcard-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.flashcard-body {
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  animation: flashFadeIn 0.24s ease-out;
+}
+
+@keyframes flashFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.flashcard-text {
+  font-size: 0.93rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: #ffffff;
+}
+
+.flashcard-cta {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fdba74;
+  white-space: nowrap;
+}
+
+.flashcard-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.flashcard-progress {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.flashcard-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: #fdba74;
+  transform-origin: left center;
+  animation: flashProgress linear forwards;
+}
+
+@keyframes flashProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.flashcard-all-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+}
+
+.flashcard-all-btn:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* Facts Modal List */
+.facts-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fact-modal-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fact-modal-card .flashcard-tag {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.fact-modal-card.tone-roast .flashcard-tag {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.fact-modal-card.tone-epic .flashcard-tag {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
+.fact-modal-card.tone-streak .flashcard-tag {
+  background: var(--win-soft);
+  color: var(--win);
+}
+
+.fact-modal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fact-modal-headline {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.fact-modal-text {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fact-modal-link {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
+  .marquee-viewport {
+    overflow-x: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+  .marquee-group[aria-hidden='true'] {
+    display: none;
+  }
+  .flashcard-progress-fill,
+  .live-dot {
+    animation: none;
+  }
+}

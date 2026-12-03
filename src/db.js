@@ -104,6 +104,16 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     ).run(key, String(value));
   }
 
+  function getRevision() {
+    const raw = getSetting('state_revision');
+    return raw ? `sqlite:${raw}` : null;
+  }
+
+  function bumpRevision() {
+    const current = Number(getSetting('state_revision') || 0);
+    setSetting('state_revision', String(current + 1));
+  }
+
   function seedInitialData() {
     const alreadySeeded = getSetting('initial_seed_done');
     const countRow = db.prepare('SELECT COUNT(*) AS count FROM players').get();
@@ -132,6 +142,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     if (!getSetting('championship_rules')) {
       setSetting('championship_rules', JSON.stringify(DEFAULT_SETTINGS));
     }
+    if (!getSetting('state_revision')) {
+      setSetting('state_revision', '1');
+    }
   }
 
   seedInitialData();
@@ -154,6 +167,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       return { error: checked.message, status: 400 };
     }
     setSetting('championship_rules', JSON.stringify(checked.settings));
+    bumpRevision();
     return { settings: checked.settings };
   }
 
@@ -203,6 +217,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       )
       .run(cleanName, cleanNickname, chosenColor, checkedPhoto.photoUrl, now);
 
+    bumpRevision();
     return { player: getPlayerById(info.lastInsertRowid) };
   }
 
@@ -244,6 +259,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       'UPDATE players SET name = ?, nickname = ?, color = ?, photo_url = ?, active = ? WHERE id = ?',
     ).run(nextName, nextNickname, nextColor, nextPhotoUrl, nextActive, player.id);
 
+    bumpRevision();
     return { player: getPlayerById(player.id) };
   }
 
@@ -258,6 +274,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       .get(player.id, player.id);
 
     db.prepare('DELETE FROM players WHERE id = ?').run(player.id);
+    bumpRevision();
     return { deleted: player, removedMatches: matchCountRow.count };
   }
 
@@ -321,6 +338,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
         now,
       );
 
+    bumpRevision();
     return { match: getMatchById(info.lastInsertRowid) };
   }
 
@@ -374,6 +392,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       current.id,
     );
 
+    bumpRevision();
     return { match: getMatchById(current.id) };
   }
 
@@ -383,11 +402,13 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       return { error: 'Partida não encontrada.', status: 404 };
     }
     db.prepare('DELETE FROM matches WHERE id = ?').run(current.id);
+    bumpRevision();
     return { deleted: current };
   }
 
   function resetMatches() {
     const info = db.prepare('DELETE FROM matches').run();
+    bumpRevision();
     return { removedCount: info.changes };
   }
 
@@ -462,6 +483,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
       setSetting('championship_rules', JSON.stringify(checkedSettings.settings));
       setSetting('initial_seed_done', '1');
+      bumpRevision();
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -477,6 +499,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
   return {
     storageMode: 'sqlite',
+    getRevision,
     getSettings,
     updateSettings,
     listPlayers,

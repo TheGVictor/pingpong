@@ -340,7 +340,46 @@ export function computeHeadToHead(playerAId, playerBId, matches) {
   };
 }
 
-export function buildChampionshipSnapshot({ settings, players, matches, storageMode = 'sqlite' }) {
+function hashString(input) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Deterministic lightweight state fingerprint for client change detection.
+ */
+export function computeStateRevision({ settings = DEFAULT_SETTINGS, players = [], matches = [] }) {
+  const playerDigest = [...players]
+    .sort((a, b) => a.id - b.id)
+    .map(
+      (p) =>
+        `${p.id}:${p.name}:${p.nickname || ''}:${p.color}:${p.active ? 1 : 0}:${hashString(p.photoUrl || '')}`,
+    )
+    .join('|');
+
+  const matchDigest = [...matches]
+    .sort((a, b) => a.id - b.id)
+    .map(
+      (m) =>
+        `${m.id}:${m.player1Id}-${m.player2Id}:${m.score1}x${m.score2}:${m.playedAt}:${m.notes || ''}`,
+    )
+    .join('|');
+
+  const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
+  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}`)}`;
+}
+
+export function buildChampionshipSnapshot({
+  settings,
+  players,
+  matches,
+  storageMode = 'sqlite',
+  revision = null,
+}) {
   const playerMap = new Map(players.map((p) => [p.id, p]));
 
   const enrichedMatches = [...matches]
@@ -380,6 +419,7 @@ export function buildChampionshipSnapshot({ settings, players, matches, storageM
 
   return {
     storageMode,
+    revision: revision || computeStateRevision({ settings, players, matches }),
     settings,
     players: enrichedPlayers,
     matches: enrichedMatches,

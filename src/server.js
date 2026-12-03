@@ -5,7 +5,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { handleApiRequest } from './api.js';
 import { createDatabase } from './db.js';
-import { createSupabaseStore, getSupabaseConfig } from './supabaseStore.js';
+import {
+  createSupabaseStore,
+  getSupabaseConfig,
+  getSupabaseRealtimeConfig,
+} from './supabaseStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -90,17 +94,71 @@ export function createAppServer({
     : createDatabase(explicitDbPath || DEFAULT_DB_PATH);
   const resolvedPublicDir = path.resolve(publicDir);
 
+  const sseClients = new Set();
+  const realtime = supabaseConfig
+    ? getSupabaseRealtimeConfig() || { mode: 'poll', pollMs: 1500 }
+    : { mode: 'sse', eventsUrl: '/api/events', pollMs: 25000 };
+
+  function notifySseClients(payload) {
+    if (sseClients.size === 0) return;
+    const message = `event: state-changed\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.write(message);
+      } catch {
+        sseClients.delete(clientRes);
+      }
+    }
+  }
+
+  const sseHeartbeat = setInterval(() => {
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.write(': keep-alive\n\n');
+      } catch {
+        sseClients.delete(clientRes);
+      }
+    }
+  }, 20000);
+  if (typeof sseHeartbeat.unref === 'function') sseHeartbeat.unref();
+
   const server = http.createServer(async (req, res) => {
     const host = req.headers.host || 'localhost';
     const url = new URL(req.url || '/', `http://${host}`);
 
-    const handled = await handleApiRequest(req, res, url, db);
+    if (url.pathname === '/api/events' && (req.method || 'GET') === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      res.write('event: connected\ndata: {"ok":true}\n\n');
+      sseClients.add(res);
+      req.on('close', () => {
+        sseClients.delete(res);
+      });
+      return;
+    }
+
+    const handled = await handleApiRequest(req, res, url, db, {
+      realtime,
+      onMutation: notifySseClients,
+    });
     if (handled) return;
 
     await serveStaticFile(res, resolvedPublicDir, url.pathname);
   });
 
   server.on('close', () => {
+    clearInterval(sseHeartbeat);
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.end();
+      } catch {
+        // Ignore already-closed sockets.
+      }
+    }
+    sseClients.clear();
     if (typeof db.close === 'function') db.close();
   });
 

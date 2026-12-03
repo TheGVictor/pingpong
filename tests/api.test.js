@@ -286,3 +286,59 @@ test('POST /api/import restores players, matches, and settings from JSON backup'
     await ctx.close();
   }
 });
+
+test('supports lightweight ?rev= sync checks and real-time SSE stream on local server', async () => {
+  const ctx = await startTestServer();
+  try {
+    const initial = await apiFetch(ctx.baseUrl, '/api/state');
+    assert.ok(initial.body.revision);
+    assert.equal(initial.body.realtime?.mode, 'sse');
+
+    const unchanged = await apiFetch(
+      ctx.baseUrl,
+      `/api/state?rev=${encodeURIComponent(initial.body.revision)}`,
+    );
+    assert.equal(unchanged.status, 200);
+    assert.equal(unchanged.body.unchanged, true);
+    assert.equal(unchanged.body.revision, initial.body.revision);
+
+    const abortCtrl = new AbortController();
+    const sseRes = await fetch(`${ctx.baseUrl}/api/events`, { signal: abortCtrl.signal });
+    assert.equal(sseRes.status, 200);
+    assert.match(sseRes.headers.get('content-type'), /text\/event-stream/);
+
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const waitForEvent = async (eventName) => {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        if (buffer.includes(`event: ${eventName}`)) return buffer;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+      }
+      return buffer;
+    };
+
+    await waitForEvent('connected');
+
+    const [p1, p2] = initial.body.players;
+    const created = await apiFetch(ctx.baseUrl, '/api/matches', {
+      method: 'POST',
+      body: JSON.stringify({ player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 0 }),
+    });
+    assert.equal(created.status, 201);
+    assert.notEqual(created.body.state.revision, initial.body.revision);
+
+    const sseText = await waitForEvent('state-changed');
+    assert.match(sseText, /event: state-changed/);
+    assert.match(sseText, /match:created/);
+
+    abortCtrl.abort();
+    await reader.cancel().catch(() => {});
+  } finally {
+    await ctx.close();
+  }
+});

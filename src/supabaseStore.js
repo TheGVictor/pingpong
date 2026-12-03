@@ -61,6 +61,50 @@ export function getSupabaseConfig(env = process.env) {
   return { url, key };
 }
 
+export const SUPABASE_REALTIME_TOPIC = 'pingpong-live';
+
+/**
+ * Resolve safe public Supabase Realtime credentials (never returns secret/service_role key).
+ */
+export function getSupabaseRealtimeConfig(env = process.env) {
+  const url = String(
+    env.SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.VITE_SUPABASE_URL || '',
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const publishableKey = String(
+    env.SUPABASE_PUBLISHABLE_KEY ||
+      env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      env.SUPABASE_ANON_KEY ||
+      env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      env.VITE_SUPABASE_ANON_KEY ||
+      '',
+  ).trim();
+
+  if (!url || !publishableKey) return null;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+
+  const jwtPayload = decodeJwtPayload(publishableKey);
+  if (publishableKey.startsWith('sb_secret_') || jwtPayload?.role === 'service_role') {
+    return null;
+  }
+
+  return {
+    mode: 'supabase',
+    url,
+    publishableKey,
+    topic: SUPABASE_REALTIME_TOPIC,
+    pollMs: 25000,
+  };
+}
+
 function decodeJwtPayload(token) {
   const parts = String(token || '').split('.');
   if (parts.length !== 3) return null;
@@ -136,8 +180,9 @@ export function createSupabaseStore({ url, key }) {
   const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
   const cleanKey = String(key || '').trim();
   const restBase = `${cleanUrl}/rest/v1`;
+  let revCounter = 0;
 
-  async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
+  function buildAuthHeaders(prefer) {
     const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
     if (!configCheck.valid) {
       const err = new Error(configCheck.message);
@@ -155,6 +200,11 @@ export function createSupabaseStore({ url, key }) {
     if (prefer) {
       headers.Prefer = prefer;
     }
+    return headers;
+  }
+
+  async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
+    const headers = buildAuthHeaders(prefer);
 
     const response = await fetch(`${restBase}${pathWithQuery}`, {
       method,
@@ -185,6 +235,61 @@ export function createSupabaseStore({ url, key }) {
     return data;
   }
 
+  async function getRevision() {
+    const rows = await restRequest('/settings?key=eq.state_revision&select=value&limit=1');
+    if (
+      !Array.isArray(rows) ||
+      rows.length === 0 ||
+      rows[0]?.value === null ||
+      rows[0]?.value === undefined ||
+      rows[0].value === ''
+    ) {
+      return null;
+    }
+    return `db:${rows[0].value}`;
+  }
+
+  async function touchRevision() {
+    revCounter += 1;
+    const nextRev = `${Date.now()}-${revCounter}`;
+    try {
+      await restRequest('/settings?on_conflict=key', {
+        method: 'POST',
+        prefer: 'resolution=merge-duplicates,return=minimal',
+        body: {
+          key: 'state_revision',
+          value: nextRev,
+          updated_at: new Date().toISOString(),
+        },
+      });
+      return `db:${nextRev}`;
+    } catch {
+      return null;
+    }
+  }
+
+  async function broadcastStateChange(payload = {}) {
+    try {
+      const headers = buildAuthHeaders();
+      await fetch(`${cleanUrl}/realtime/v1/api/broadcast`, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(900),
+        body: JSON.stringify({
+          messages: [
+            {
+              topic: SUPABASE_REALTIME_TOPIC,
+              event: 'state-changed',
+              payload,
+            },
+          ],
+        }),
+      });
+    } catch {
+      // Realtime push is best-effort; clients reconcile cleanly via revision polling.
+    }
+  }
+
   async function getSettings() {
     const rows = await restRequest(
       '/settings?key=eq.championship_rules&select=value&limit=1',
@@ -211,6 +316,7 @@ export function createSupabaseStore({ url, key }) {
         updated_at: new Date().toISOString(),
       },
     });
+    await touchRevision();
 
     return { settings: checked.settings };
   }
@@ -262,6 +368,7 @@ export function createSupabaseStore({ url, key }) {
           active: true,
         },
       });
+      await touchRevision();
       return { player: mapPlayerRow(rows[0]) };
     } catch (error) {
       if (error.pgCode === '23505') {
@@ -317,6 +424,7 @@ export function createSupabaseStore({ url, key }) {
           active: nextActive,
         },
       });
+      await touchRevision();
       return { player: mapPlayerRow(rows[0]) };
     } catch (error) {
       if (error.pgCode === '23505') {
@@ -341,6 +449,7 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+    await touchRevision();
 
     return { deleted: player, removedMatches };
   }
@@ -388,6 +497,7 @@ export function createSupabaseStore({ url, key }) {
         played_at: normalizedPlayedAt,
       },
     });
+    await touchRevision();
 
     return { match: mapMatchRow(rows[0]) };
   }
@@ -444,6 +554,7 @@ export function createSupabaseStore({ url, key }) {
         played_at: normalizedPlayedAt,
       },
     });
+    await touchRevision();
 
     return { match: mapMatchRow(rows[0]) };
   }
@@ -458,6 +569,7 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+    await touchRevision();
 
     return { deleted: current };
   }
@@ -467,6 +579,7 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
+    await touchRevision();
     return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
   }
 
@@ -563,6 +676,8 @@ export function createSupabaseStore({ url, key }) {
 
   return {
     storageMode: 'supabase',
+    getRevision,
+    broadcastStateChange,
     getSettings,
     updateSettings,
     listPlayers,

@@ -1,5 +1,9 @@
 import { handleApiRequest } from '../src/api.js';
-import { createSupabaseStore, getSupabaseConfig } from '../src/supabaseStore.js';
+import {
+  createSupabaseStore,
+  getSupabaseConfig,
+  getSupabaseRealtimeConfig,
+} from '../src/supabaseStore.js';
 import { createUpstashStore, getUpstashConfig } from '../src/upstashStore.js';
 
 function resolveRequestUrl(req) {
@@ -50,10 +54,13 @@ export default async function handler(req, res) {
   const diagnostics = getSafeEnvDiagnostics();
 
   let store = null;
+  let realtime = null;
   if (supabaseConfig) {
     store = createSupabaseStore(supabaseConfig);
+    realtime = getSupabaseRealtimeConfig() || { mode: 'poll', pollMs: 1500 };
   } else if (upstashConfig) {
     store = createUpstashStore(upstashConfig);
+    realtime = { mode: 'poll', pollMs: 1500 };
   }
 
   if (!store) {
@@ -78,5 +85,5 @@ export default async function handler(req, res) {
     return;
   }
 
-  await handleApiRequest(req, res, url, store);
+  await handleApiRequest(req, res, url, store, { realtime });
 }

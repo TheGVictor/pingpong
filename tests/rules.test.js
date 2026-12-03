@@ -172,3 +172,64 @@ test('sanitizePhotoUrl allows safe http(s) and raster data URLs and rejects unsa
   assert.equal(sanitizePhotoUrl('javascript:alert(1)').valid, false);
   assert.equal(sanitizePhotoUrl('data:image/svg+xml;base64,PHN2Zz4=').valid, false);
 });
+
+test('generateChampionshipFacts builds humorous facts for shutouts, marathon games, and rivalries', async () => {
+  const { buildChampionshipSnapshot, INITIAL_PLAYERS: SEED_PLAYERS } = await import(
+    '../src/rules.js'
+  );
+  const { buildMarqueeHeadlines, generateChampionshipFacts } = await import('../public/js/facts.js');
+
+  const emptySnapshot = buildChampionshipSnapshot({
+    settings: DEFAULT_SETTINGS,
+    players: SEED_PLAYERS.map((p, i) => ({ id: i + 1, ...p, nickname: '', active: true })),
+    matches: [],
+  });
+  const starterFacts = generateChampionshipFacts(emptySnapshot);
+  assert.equal(starterFacts.length >= 3, true);
+  assert.match(starterFacts[0].text, /jogadores inscritos/i);
+
+  const players = [
+    { id: 1, name: 'Gabriel Sancinetti', nickname: '', color: '#0f4c81', active: true },
+    { id: 2, name: 'Leonardo Magalhães', nickname: 'Léo', color: '#00796b', active: true },
+    { id: 3, name: 'Harlen Mendes', nickname: '', color: '#e65100', active: true },
+  ];
+  const matches = [
+    {
+      id: 1,
+      player1Id: 1,
+      player2Id: 2,
+      score1: 7,
+      score2: 0,
+      playedAt: '2026-12-03T12:00:00Z',
+    },
+    {
+      id: 2,
+      player1Id: 1,
+      player2Id: 2,
+      score1: 7,
+      score2: 2,
+      playedAt: '2026-12-03T12:15:00Z',
+    },
+    {
+      id: 3,
+      player1Id: 3,
+      player2Id: 2,
+      score1: 15,
+      score2: 13,
+      playedAt: '2026-12-03T12:30:00Z',
+    },
+  ];
+  const snapshot = buildChampionshipSnapshot({
+    settings: { ...DEFAULT_SETTINGS, winByTwo: true },
+    players,
+    matches,
+  });
+
+  const facts = generateChampionshipFacts(snapshot);
+  assert.equal(facts.some((f) => /Léo/.test(f.text) && /7×0/.test(f.text)), true);
+  assert.equal(facts.some((f) => /A maior partida foi de 15×13/.test(f.text)), true);
+  assert.equal(facts.some((f) => /Freguesia|Gabriel/.test(f.text)), true);
+
+  const marquee = buildMarqueeHeadlines(facts);
+  assert.equal(marquee.length > 0 && marquee.length <= 8, true);
+});

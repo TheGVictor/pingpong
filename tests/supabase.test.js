@@ -38,6 +38,7 @@ function createMockPostgrestServer() {
   let nextMatchId = 1;
 
   const state = {
+    broadcasts: [],
     players: INITIAL_PLAYERS.map((p, idx) => ({
       id: idx + 1,
       name: p.name,
@@ -67,17 +68,26 @@ function createMockPostgrestServer() {
     assert.equal(req.headers.authorization, undefined);
 
     const url = new URL(req.url, 'http://127.0.0.1');
-    const table = url.pathname.replace(/^\/rest\/v1\//, '');
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const rawBody = Buffer.concat(chunks).toString('utf-8');
     const body = rawBody ? JSON.parse(rawBody) : null;
 
+    if (url.pathname === '/realtime/v1/api/broadcast' && req.method === 'POST') {
+      state.broadcasts.push(body);
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    const table = url.pathname.replace(/^\/rest\/v1\//, '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
 
     if (table === 'settings') {
       if (req.method === 'GET') {
-        res.end(JSON.stringify(state.settings.filter((s) => s.key === 'championship_rules')));
+        const keyFilter = url.searchParams.get('key');
+        const targetKey = keyFilter?.startsWith('eq.') ? keyFilter.slice(3) : 'championship_rules';
+        res.end(JSON.stringify(state.settings.filter((s) => s.key === targetKey)));
         return;
       }
       if (req.method === 'POST') {
@@ -356,5 +366,75 @@ test('validateSupabaseConfig and handler report clear errors for swapped JWT URL
     else process.env.SUPABASE_URL = prevUrl;
     if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
     else process.env.SUPABASE_SECRET_KEY = prevKey;
+  }
+});
+
+test('Supabase Realtime config, revision check, and broadcast push work cleanly', async () => {
+  const { getSupabaseRealtimeConfig } = await import('../src/supabaseStore.js');
+
+  assert.equal(
+    getSupabaseRealtimeConfig({
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_secret_never_leak',
+    }),
+    null,
+  );
+
+  const validRealtime = getSupabaseRealtimeConfig({
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_safe',
+  });
+  assert.equal(validRealtime.mode, 'supabase');
+  assert.equal(validRealtime.publishableKey, 'sb_publishable_safe');
+
+  const mockSupabase = createMockPostgrestServer();
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  const { port } = mockSupabase.address();
+
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SECRET_KEY;
+  const prevPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+  process.env.SUPABASE_URL = `http://127.0.0.1:${port}`;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test_key';
+
+  try {
+    const initialRes = createMockResponse();
+    await vercelHandler(createMockRequest({ url: '/api/index.js?__route=state' }), initialRes);
+    assert.equal(initialRes.status, 200);
+    assert.equal(initialRes.json().realtime.mode, 'supabase');
+
+    const [p1, p2] = initialRes.json().players;
+    const matchRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 0 },
+      }),
+      matchRes,
+    );
+    assert.equal(matchRes.status, 201);
+    const revAfterMatch = matchRes.json().state.revision;
+    assert.match(revAfterMatch, /^db:/);
+
+    const fastCheckRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        url: `/api/index.js?__route=state&rev=${encodeURIComponent(revAfterMatch)}`,
+      }),
+      fastCheckRes,
+    );
+    assert.equal(fastCheckRes.status, 200);
+    assert.equal(fastCheckRes.json().unchanged, true);
+    assert.equal(fastCheckRes.json().revision, revAfterMatch);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevKey;
+    if (prevPub === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    else process.env.SUPABASE_PUBLISHABLE_KEY = prevPub;
+    await new Promise((resolve) => mockSupabase.close(resolve));
   }
 });

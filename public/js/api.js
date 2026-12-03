@@ -53,6 +53,30 @@ export const api = {
     return data;
   },
 
+  async syncState(sinceRev = '') {
+    if (window.location.protocol === 'file:' || useBrowserFallback) {
+      const localState = await browserStore.getState();
+      if (sinceRev && localState.revision === sinceRev) {
+        return { unchanged: true, revision: sinceRev };
+      }
+      return serverDiagnostics ? { ...localState, serverDiagnostics } : localState;
+    }
+
+    const query = sinceRev ? `?rev=${encodeURIComponent(sinceRev)}` : '';
+    const data = await requestJson(`/api/state${query}`);
+    if (data && data.unconfigured && data.storageMode === 'browser-fallback') {
+      useBrowserFallback = true;
+      serverDiagnostics = data.diagnostics || null;
+      const localState = await browserStore.getState();
+      if (sinceRev && localState.revision === sinceRev) {
+        return { unchanged: true, revision: sinceRev };
+      }
+      return { ...localState, serverDiagnostics };
+    }
+
+    return data;
+  },
+
   createPlayer: (payload) =>
     useBrowserFallback
       ? browserStore.createPlayer(payload)

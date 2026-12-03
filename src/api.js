@@ -63,25 +63,51 @@ function parsePositiveId(segment) {
 /**
  * Assemble complete championship state snapshot for the frontend.
  */
-export async function buildStatePayload(db) {
-  const [settings, players, matches] = await Promise.all([
+export async function buildStatePayload(db, options = {}) {
+  const [settings, players, matches, dbRevision] = await Promise.all([
     db.getSettings(),
     db.listPlayers(),
     db.listMatches(),
+    Promise.resolve()
+      .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
+      .catch(() => null),
   ]);
 
-  return buildChampionshipSnapshot({
+  const snapshot = buildChampionshipSnapshot({
     settings,
     players,
     matches,
     storageMode: db.storageMode || 'sqlite',
+    revision: dbRevision || undefined,
   });
+
+  return options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
+}
+
+async function sendMutationState(res, status, extraPayload, db, options, reason) {
+  const state = await buildStatePayload(db, options);
+  const eventPayload = {
+    reason,
+    revision: state.revision,
+    actionAt: new Date().toISOString(),
+  };
+
+  await Promise.allSettled([
+    typeof db.broadcastStateChange === 'function'
+      ? db.broadcastStateChange(eventPayload)
+      : Promise.resolve(),
+    typeof options.onMutation === 'function'
+      ? Promise.resolve(options.onMutation(eventPayload))
+      : Promise.resolve(),
+  ]);
+
+  sendJson(res, status, { ...extraPayload, state });
 }
 
 /**
  * Handle `/api/*` routes. Returns true if the request was handled.
  */
-export async function handleApiRequest(req, res, url, db) {
+export async function handleApiRequest(req, res, url, db, options = {}) {
   const { pathname } = url;
   if (!pathname.startsWith('/api/')) return false;
 
@@ -92,18 +118,44 @@ export async function handleApiRequest(req, res, url, db) {
       sendJson(res, 200, {
         ok: true,
         storageMode: db.storageMode || 'sqlite',
+        realtime: options.realtime || null,
         timestamp: new Date().toISOString(),
       });
       return true;
     }
 
     if (pathname === '/api/state' && method === 'GET') {
-      sendJson(res, 200, await buildStatePayload(db));
+      const reqRev = url.searchParams.get('rev') || '';
+      if (reqRev && typeof db.getRevision === 'function') {
+        const fastRev = await Promise.resolve()
+          .then(() => db.getRevision())
+          .catch(() => null);
+        if (fastRev && fastRev === reqRev) {
+          sendJson(res, 200, {
+            unchanged: true,
+            revision: fastRev,
+            ...(options.realtime ? { realtime: options.realtime } : {}),
+          });
+          return true;
+        }
+      }
+
+      const state = await buildStatePayload(db, options);
+      if (reqRev && reqRev === state.revision) {
+        sendJson(res, 200, {
+          unchanged: true,
+          revision: state.revision,
+          ...(options.realtime ? { realtime: options.realtime } : {}),
+        });
+        return true;
+      }
+
+      sendJson(res, 200, state);
       return true;
     }
 
     if (pathname === '/api/players' && method === 'GET') {
-      const state = await buildStatePayload(db);
+      const state = await buildStatePayload(db, options);
       sendJson(res, 200, { players: state.players });
       return true;
     }
@@ -115,7 +167,7 @@ export async function handleApiRequest(req, res, url, db) {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
-      sendJson(res, 201, { player: result.player, state: await buildStatePayload(db) });
+      await sendMutationState(res, 201, { player: result.player }, db, options, 'player:created');
       return true;
     }
 
@@ -133,7 +185,7 @@ export async function handleApiRequest(req, res, url, db) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
-        sendJson(res, 200, { player: result.player, state: await buildStatePayload(db) });
+        await sendMutationState(res, 200, { player: result.player }, db, options, 'player:updated');
         return true;
       }
 
@@ -143,17 +195,20 @@ export async function handleApiRequest(req, res, url, db) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
-        sendJson(res, 200, {
-          deleted: result.deleted,
-          removedMatches: result.removedMatches,
-          state: await buildStatePayload(db),
-        });
+        await sendMutationState(
+          res,
+          200,
+          { deleted: result.deleted, removedMatches: result.removedMatches },
+          db,
+          options,
+          'player:deleted',
+        );
         return true;
       }
     }
 
     if (pathname === '/api/matches' && method === 'GET') {
-      const state = await buildStatePayload(db);
+      const state = await buildStatePayload(db, options);
       sendJson(res, 200, { matches: state.matches });
       return true;
     }
@@ -165,7 +220,7 @@ export async function handleApiRequest(req, res, url, db) {
         sendJson(res, result.status, { error: result.error, code: result.code });
         return true;
       }
-      sendJson(res, 201, { match: result.match, state: await buildStatePayload(db) });
+      await sendMutationState(res, 201, { match: result.match }, db, options, 'match:created');
       return true;
     }
 
@@ -176,10 +231,14 @@ export async function handleApiRequest(req, res, url, db) {
         return true;
       }
       const result = await db.resetMatches();
-      sendJson(res, 200, {
-        removedCount: result.removedCount,
-        state: await buildStatePayload(db),
-      });
+      await sendMutationState(
+        res,
+        200,
+        { removedCount: result.removedCount },
+        db,
+        options,
+        'matches:reset',
+      );
       return true;
     }
 
@@ -190,7 +249,7 @@ export async function handleApiRequest(req, res, url, db) {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
-      sendJson(res, 200, { ...result, state: await buildStatePayload(db) });
+      await sendMutationState(res, 200, result, db, options, 'snapshot:imported');
       return true;
     }
 
@@ -208,7 +267,7 @@ export async function handleApiRequest(req, res, url, db) {
           sendJson(res, result.status, { error: result.error, code: result.code });
           return true;
         }
-        sendJson(res, 200, { match: result.match, state: await buildStatePayload(db) });
+        await sendMutationState(res, 200, { match: result.match }, db, options, 'match:updated');
         return true;
       }
 
@@ -218,7 +277,7 @@ export async function handleApiRequest(req, res, url, db) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
-        sendJson(res, 200, { deleted: result.deleted, state: await buildStatePayload(db) });
+        await sendMutationState(res, 200, { deleted: result.deleted }, db, options, 'match:deleted');
         return true;
       }
     }
@@ -242,7 +301,14 @@ export async function handleApiRequest(req, res, url, db) {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
-      sendJson(res, 200, { settings: result.settings, state: await buildStatePayload(db) });
+      await sendMutationState(
+        res,
+        200,
+        { settings: result.settings },
+        db,
+        options,
+        'settings:updated',
+      );
       return true;
     }
 

@@ -10,7 +10,12 @@ import {
   renderAvatar,
 } from '../format.js';
 
-function createModalHost(modalRoot, title, bodyHtml) {
+function createModalHost(modalRoot, title, bodyHtml, { onClose } = {}) {
+  if (typeof modalRoot._cleanupKeydown === 'function') {
+    modalRoot._cleanupKeydown();
+    modalRoot._cleanupKeydown = null;
+  }
+
   modalRoot.innerHTML = `
     <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title-el">
       <div class="modal-header">
@@ -22,16 +27,21 @@ function createModalHost(modalRoot, title, bodyHtml) {
   `;
   modalRoot.hidden = false;
 
-  const close = () => {
-    modalRoot.hidden = true;
-    modalRoot.innerHTML = '';
-    document.removeEventListener('keydown', onKeyDown);
-  };
-
   const onKeyDown = (event) => {
     if (event.key === 'Escape') close();
   };
 
+  const close = () => {
+    modalRoot.hidden = true;
+    modalRoot.innerHTML = '';
+    if (typeof modalRoot._cleanupKeydown === 'function') {
+      modalRoot._cleanupKeydown();
+      modalRoot._cleanupKeydown = null;
+    }
+    onClose?.();
+  };
+
+  modalRoot._cleanupKeydown = () => document.removeEventListener('keydown', onKeyDown);
   document.addEventListener('keydown', onKeyDown);
   modalRoot.querySelector('#modal-close-btn').addEventListener('click', close);
   modalRoot.onclick = (event) => {
@@ -48,7 +58,7 @@ function toLocalDateTimeValue(iso) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onToast }) {
+export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onToast, onClose }) {
   const { match = null, player1Id: presetP1, player2Id: presetP2 } = options;
   const selectablePlayers = state.players.filter((p) =>
     match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active,
@@ -64,6 +74,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
         </p>
         <button type="button" id="close-only-btn" class="btn btn-primary">Entendi</button>
       `,
+      { onClose },
     );
     modalRoot.querySelector('#close-only-btn').addEventListener('click', close);
     return;
@@ -181,6 +192,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
         </div>
       </form>
     `,
+    { onClose },
   );
 
   const formEl = modalRoot.querySelector('#match-entry-form');
@@ -414,9 +426,9 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       const res = match
         ? await api.updateMatch(match.id, payload)
         : await api.createMatch(payload);
+      close();
       onSuccess(res.state);
       onToast(match ? 'Partida atualizada!' : 'Placar salvo!');
-      close();
     } catch (error) {
       onToast(error.message, true);
       syncStatusBanner();
@@ -433,6 +445,7 @@ export function openPlayerModal({
   onSuccess,
   onDeleteRequest,
   onToast,
+  onClose,
 }) {
   let selectedColor =
     player?.color || AVATAR_COLORS[state.players.length % AVATAR_COLORS.length];
@@ -555,6 +568,7 @@ export function openPlayerModal({
         }
       </form>
     `,
+    { onClose },
   );
 
   const previewEl = modalRoot.querySelector('#player-photo-preview');
@@ -646,9 +660,9 @@ export function openPlayerModal({
       const res = player
         ? await api.updatePlayer(player.id, payload)
         : await api.createPlayer(payload);
+      close();
       onSuccess(res.state);
       onToast(player ? 'Perfil atualizado!' : 'Jogador adicionado!');
-      close();
     } catch (error) {
       errBox.textContent = error.message;
       errBox.style.display = 'block';
@@ -657,7 +671,7 @@ export function openPlayerModal({
   });
 }
 
-export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onToast }) {
+export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onToast, onClose }) {
   const warningText =
     player.played > 0
       ? `Atenção: ${player.name} participou de ${player.played} partida(s). Excluir o jogador também removerá essas partidas e recalculará os resultados.`
@@ -675,6 +689,7 @@ export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onT
         <button type="button" id="confirm-del-player" class="btn btn-danger">Excluir</button>
       </div>
     `,
+    { onClose },
   );
 
   modalRoot.querySelector('#cancel-del-player').addEventListener('click', close);
@@ -692,7 +707,7 @@ export function openConfirmDeletePlayerModal({ modalRoot, player, onSuccess, onT
   });
 }
 
-export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToast }) {
+export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToast, onClose }) {
   const { close } = createModalHost(
     modalRoot,
     'Excluir Jogo',
@@ -705,6 +720,7 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
         <button type="button" id="confirm-del-match" class="btn btn-danger">Excluir</button>
       </div>
     `,
+    { onClose },
   );
 
   modalRoot.querySelector('#cancel-del-match').addEventListener('click', close);
@@ -712,9 +728,9 @@ export function openConfirmDeleteMatchModal({ modalRoot, match, onSuccess, onToa
     event.target.disabled = true;
     try {
       const res = await api.deleteMatch(match.id);
+      close();
       onSuccess(res.state);
       onToast('Jogo excluído.');
-      close();
     } catch (error) {
       onToast(error.message, true);
       event.target.disabled = false;
@@ -729,10 +745,12 @@ export function openPlayerHistoryModal({
   modalRoot,
   playerId,
   state,
+  initialOpponentFilter = '',
   onPlayWithPlayer,
   onEditPlayer,
   onEditMatch,
   onDeleteMatch,
+  onClose,
 }) {
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return;
@@ -755,7 +773,9 @@ export function openPlayerHistoryModal({
     a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' }),
   );
 
-  let opponentFilter = '';
+  let opponentFilter = opponentMap.has(Number(initialOpponentFilter))
+    ? String(initialOpponentFilter)
+    : '';
 
   const { close } = createModalHost(
     modalRoot,
@@ -800,7 +820,10 @@ export function openPlayerHistoryModal({
               <select id="history-opp-filter" class="select" style="width:auto;min-height:36px;padding:4px 10px;font-size:0.82rem;">
                 <option value="">Todos adversários</option>
                 ${opponents
-                  .map(([id, name]) => `<option value="${id}">${escapeHtml(getShortName(name))}</option>`)
+                  .map(
+                    ([id, name]) =>
+                      `<option value="${id}" ${String(id) === opponentFilter ? 'selected' : ''}>${escapeHtml(getShortName(name))}</option>`,
+                  )
                   .join('')}
               </select>
             `
@@ -810,6 +833,7 @@ export function openPlayerHistoryModal({
 
       <div id="player-history-list" class="history-list"></div>
     `,
+    { onClose },
   );
 
   const historyListEl = modalRoot.querySelector('#player-history-list');
@@ -931,7 +955,7 @@ export function openPlayerHistoryModal({
   });
 }
 
-export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory }) {
+export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory, onClose }) {
   const { standings, matches, settings } = state;
   const hasMatches = matches.length > 0;
 
@@ -993,6 +1017,7 @@ export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory }) {
         <strong>Desempate:</strong> Pontos • Vitórias • Confronto Direto • Saldo de Pontos • Pontos Pró.
       </div>
     `,
+    { onClose },
   );
 
   modalRoot.querySelectorAll('[data-player-detail]').forEach((rowEl) => {
@@ -1004,23 +1029,81 @@ export function openStandingsModal({ modalRoot, state, onOpenPlayerHistory }) {
   });
 }
 
-function getStorageModeCopy(mode, diagnostics = null) {
+export function openFactsModal({ modalRoot, facts = [], onOpenPlayerHistory, onClose }) {
+  const cardsHtml =
+    facts.length === 0
+      ? `
+        <div class="empty-state">
+          <strong>Nenhum fato ainda</strong>
+          Registre partidas para gerar curiosidades e estatísticas divertidas.
+        </div>
+      `
+      : `
+        <div class="facts-modal-list">
+          ${facts
+            .map(
+              (fact) => `
+                <div class="fact-modal-card tone-${escapeHtml(fact.tone || 'news')}">
+                  <div class="fact-modal-top">
+                    <span class="flashcard-tag">
+                      <span aria-hidden="true">${escapeHtml(fact.emoji)}</span>
+                      <span>${escapeHtml(fact.category)}</span>
+                    </span>
+                    <span class="fact-modal-headline">${escapeHtml(fact.headline)}</span>
+                  </div>
+                  <p class="fact-modal-text">${escapeHtml(fact.text)}</p>
+                  ${
+                    fact.focusPlayerId
+                      ? `<button type="button" class="fact-modal-link" data-fact-player="${fact.focusPlayerId}">Ver perfil e jogos ›</button>`
+                      : ''
+                  }
+                </div>
+              `,
+            )
+            .join('')}
+        </div>
+      `;
+
+  const { close } = createModalHost(
+    modalRoot,
+    `Fatos & Resenha (${facts.length})`,
+    cardsHtml,
+    { onClose },
+  );
+
+  modalRoot.querySelectorAll('[data-fact-player]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.factPlayer);
+      close();
+      onOpenPlayerHistory?.(id);
+    });
+  });
+}
+
+function getStorageModeCopy(mode, diagnostics = null, realtimeStatus = null) {
+  const syncSummary = realtimeStatus?.label
+    ? ` Sync: ${realtimeStatus.label} (${realtimeStatus.detail || ''})`
+    : '';
   if (mode === 'supabase') {
+    const wsTip =
+      realtimeStatus?.transport === 'poll'
+        ? ' Dica: adicione SUPABASE_PUBLISHABLE_KEY na Vercel para acelerar ainda mais via WebSocket.'
+        : '';
     return {
       label: 'Nuvem Sincronizada (Supabase Postgres)',
-      desc: 'Todos os celulares compartilham os mesmos resultados salvos no banco Postgres do Supabase.',
+      desc: `Todos os celulares compartilham o mesmo banco em tempo real.${syncSummary}${wsTip}`,
     };
   }
   if (mode === 'cloud') {
     return {
       label: 'Nuvem Sincronizada (Upstash Redis / Vercel KV)',
-      desc: 'Todos os celulares acessando o link da Vercel compartilham os mesmos resultados em tempo real.',
+      desc: `Todos os celulares acessando o link compartilham os mesmos resultados.${syncSummary}`,
     };
   }
   if (mode === 'sqlite') {
     return {
       label: 'Banco Local (SQLite)',
-      desc: 'Dados salvos em data/pingpong.db e compartilhados na sua rede local.',
+      desc: `Dados salvos em data/pingpong.db.${syncSummary}`,
     };
   }
   if (diagnostics) {
@@ -1041,9 +1124,16 @@ function getStorageModeCopy(mode, diagnostics = null) {
   };
 }
 
-export function openSettingsModal({ modalRoot, state, onSuccess, onToast }) {
+export function openSettingsModal({
+  modalRoot,
+  state,
+  realtimeStatus = null,
+  onSuccess,
+  onToast,
+  onClose,
+}) {
   const { settings } = state;
-  const storageInfo = getStorageModeCopy(state.storageMode, state.serverDiagnostics);
+  const storageInfo = getStorageModeCopy(state.storageMode, state.serverDiagnostics, realtimeStatus);
 
   const { close } = createModalHost(
     modalRoot,
@@ -1134,6 +1224,7 @@ export function openSettingsModal({ modalRoot, state, onSuccess, onToast }) {
         </div>
       </div>
     `,
+    { onClose },
   );
 
   modalRoot.querySelector('#settings-form').addEventListener('submit', async (event) => {
