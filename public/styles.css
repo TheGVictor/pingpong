@@ -3485,13 +3485,19 @@ body.modal-open {
   gap: 10px;
 }
 
+.scoring-info-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
 .scoring-info-pill {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 2px;
-  padding: 12px 10px;
+  padding: 11px 8px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
 }
@@ -3500,6 +3506,12 @@ body.modal-open {
   background: var(--win-soft);
   border-color: #a7f3d0;
   color: var(--win);
+}
+
+.scoring-info-pill.is-deuce {
+  background: var(--gold-bg);
+  border-color: #fcd34d;
+  color: var(--gold);
 }
 
 .scoring-info-pill.is-play {
@@ -3571,6 +3583,11 @@ body.modal-open {
 .scoring-example-row.is-top {
   background: var(--win-soft);
   border-color: #a7f3d0;
+}
+
+.scoring-example-row.is-deuce-ex {
+  background: var(--gold-bg);
+  border-color: #fcd34d;
 }
 
 .scoring-example-row.is-muted {

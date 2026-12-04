@@ -107,12 +107,17 @@ function showToast(message, isError = false) {
 function updateHeader() {
   if (!appState) return;
   const { settings } = appState;
+  const target = Number(settings.pointsToWin ?? 7);
   const participation = Number(settings.pointsPerParticipation ?? 1);
+  const overtimeLossBonus = Number(settings.overtimeLossBonus ?? 1);
   const winTotal = Number(settings.pointsPerWin ?? 3) + participation;
+  const deuceTotal = participation + overtimeLossBonus;
   const ptsCopy =
-    participation > 0
-      ? `Vitória +${winTotal} / Jogo +${participation}`
-      : `Vitória = ${winTotal} pts`;
+    overtimeLossBonus > 0
+      ? `V +${winTotal} • ${target - 1}×${target - 1}+ +${deuceTotal} • D +${participation}`
+      : participation > 0
+        ? `Vitória +${winTotal} / Jogo +${participation}`
+        : `Vitória = ${winTotal} pts`;
   headerTitle.textContent = settings.championshipName;
   rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • ${ptsCopy}${
     settings.winByTwo ? ' • Vai a 2' : ''

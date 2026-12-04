@@ -30,24 +30,51 @@ export const DEFAULT_SETTINGS = Object.freeze({
   pointsToWin: 7,
   pointsPerWin: 3,
   pointsPerParticipation: 1,
+  overtimeLossBonus: 1,
   winByTwo: false,
   championshipName: 'WTT - Senac World',
 });
 
 /**
  * Compute per-match scoring breakdown: every participant earns base play points,
- * and the winner earns an extra bonus on top.
+ * deuce/overtime losers earn a tight-match bonus, and winners earn the win bonus.
  */
 export function getMatchPointBreakdown(settings = DEFAULT_SETTINGS) {
   const winBonus = Number(settings?.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
   const participationPoints = Number(
     settings?.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation,
   );
+  const overtimeLossBonus = Number(
+    settings?.overtimeLossBonus ?? DEFAULT_SETTINGS.overtimeLossBonus,
+  );
   return {
     participationPoints,
     winBonus,
+    overtimeLossBonus,
     winPoints: participationPoints + winBonus,
     lossPoints: participationPoints,
+    overtimeLossPoints: participationPoints + overtimeLossBonus,
+  };
+}
+
+/**
+ * Return true when a match reached at least (pointsToWin - 1) x (pointsToWin - 1), e.g. 6x6.
+ */
+export function isDeuceMatch(score1, score2, settings = DEFAULT_SETTINGS) {
+  const target = Number(settings?.pointsToWin ?? DEFAULT_SETTINGS.pointsToWin);
+  return Math.min(Number(score1), Number(score2)) >= target - 1;
+}
+
+/**
+ * Compute exact championship points awarded to winner and loser of a single match.
+ */
+export function getMatchScoreAward(score1, score2, settings = DEFAULT_SETTINGS) {
+  const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(settings);
+  const isDeuce = isDeuceMatch(score1, score2, settings);
+  return {
+    isDeuce,
+    winnerPoints: winPoints,
+    loserPoints: isDeuce ? overtimeLossPoints : lossPoints,
   };
 }
 
@@ -109,6 +136,20 @@ export function validateSettings(input) {
     };
   }
 
+  const overtimeLossBonus = Number(next.overtimeLossBonus);
+  if (!Number.isInteger(overtimeLossBonus) || overtimeLossBonus < 0 || overtimeLossBonus > 3) {
+    return {
+      valid: false,
+      message: 'Bônus por derrota no empate (6×6+) deve ser um inteiro entre 0 e 3.',
+    };
+  }
+  if (overtimeLossBonus >= pointsPerWin) {
+    return {
+      valid: false,
+      message: 'Bônus por derrota no empate deve ser menor que o bônus por vitória.',
+    };
+  }
+
   const championshipName = String(next.championshipName ?? '').trim();
   if (!championshipName || championshipName.length > 60) {
     return { valid: false, message: 'Nome do campeonato deve ter entre 1 e 60 caracteres.' };
@@ -120,6 +161,7 @@ export function validateSettings(input) {
       pointsToWin,
       pointsPerWin,
       pointsPerParticipation,
+      overtimeLossBonus,
       winByTwo: Boolean(next.winByTwo),
       championshipName,
     },
@@ -280,7 +322,6 @@ export function validateChallengeInput({ challengerId, challengedId, message = '
 }
 
 export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) {
-  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const statsById = new Map();
 
   for (const player of players) {
@@ -322,19 +363,21 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
     p2.pointsFor += match.score2;
     p2.pointsAgainst += match.score1;
 
+    const { winnerPoints, loserPoints } = getMatchScoreAward(match.score1, match.score2, settings);
+
     if (match.score1 > match.score2) {
       p1.wins += 1;
-      p1.championshipPoints += winPoints;
+      p1.championshipPoints += winnerPoints;
       p1.recentForm.push('V');
       p2.losses += 1;
-      p2.championshipPoints += lossPoints;
+      p2.championshipPoints += loserPoints;
       p2.recentForm.push('D');
     } else {
       p2.wins += 1;
-      p2.championshipPoints += winPoints;
+      p2.championshipPoints += winnerPoints;
       p2.recentForm.push('V');
       p1.losses += 1;
-      p1.championshipPoints += lossPoints;
+      p1.championshipPoints += loserPoints;
       p1.recentForm.push('D');
     }
   }
@@ -420,7 +463,6 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
 }
 
 export function computeDoublesStandings(players, doublesMatches, settings = DEFAULT_SETTINGS) {
-  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const statsById = new Map();
 
   for (const player of players) {
@@ -470,6 +512,7 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
     if (!t1p1 || !t1p2 || !t2p1 || !t2p2) continue;
 
     const t1Won = match.score1 > match.score2;
+    const { winnerPoints, loserPoints } = getMatchScoreAward(match.score1, match.score2, settings);
 
     for (const [stat, partnerId] of [
       [t1p1, t1p2.playerId],
@@ -480,11 +523,11 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
       stat.pointsAgainst += match.score2;
       if (t1Won) {
         stat.wins += 1;
-        stat.championshipPoints += winPoints;
+        stat.championshipPoints += winnerPoints;
         stat.recentForm.push('V');
       } else {
         stat.losses += 1;
-        stat.championshipPoints += lossPoints;
+        stat.championshipPoints += loserPoints;
         stat.recentForm.push('D');
       }
       recordPartner(stat, partnerId, t1Won, match.score1, match.score2);
@@ -499,11 +542,11 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
       stat.pointsAgainst += match.score1;
       if (!t1Won) {
         stat.wins += 1;
-        stat.championshipPoints += winPoints;
+        stat.championshipPoints += winnerPoints;
         stat.recentForm.push('V');
       } else {
         stat.losses += 1;
-        stat.championshipPoints += lossPoints;
+        stat.championshipPoints += loserPoints;
         stat.recentForm.push('D');
       }
       recordPartner(stat, partnerId, !t1Won, match.score2, match.score1);
@@ -643,7 +686,6 @@ export function computeDoublesTeams(
   settings = DEFAULT_SETTINGS,
   teamNames = {},
 ) {
-  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const standings = doublesStandings || computeDoublesStandings(players, doublesMatches, settings);
   const standingById = new Map(standings.map((s) => [s.playerId, s]));
@@ -692,6 +734,7 @@ export function computeDoublesTeams(
     const t1 = ensureTeam(m.team1Player1Id, m.team1Player2Id);
     const t2 = ensureTeam(m.team2Player1Id, m.team2Player2Id);
     const t1Won = m.score1 > m.score2;
+    const { winnerPoints, loserPoints } = getMatchScoreAward(m.score1, m.score2, settings);
 
     t1.played += 1;
     t2.played += 1;
@@ -704,17 +747,17 @@ export function computeDoublesTeams(
 
     if (t1Won) {
       t1.wins += 1;
-      t1.championshipPoints += winPoints;
+      t1.championshipPoints += winnerPoints;
       t1.recentForm.push('V');
       t2.losses += 1;
-      t2.championshipPoints += lossPoints;
+      t2.championshipPoints += loserPoints;
       t2.recentForm.push('D');
     } else {
       t2.wins += 1;
-      t2.championshipPoints += winPoints;
+      t2.championshipPoints += winnerPoints;
       t2.recentForm.push('V');
       t1.losses += 1;
-      t1.championshipPoints += lossPoints;
+      t1.championshipPoints += loserPoints;
       t1.recentForm.push('D');
     }
   }
@@ -988,7 +1031,7 @@ export function computeStateRevision({
     .map(([k, v]) => `${k}=${v}`)
     .join('|');
 
-  const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
+  const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation}:${settings.overtimeLossBonus ?? DEFAULT_SETTINGS.overtimeLossBonus}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
   return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}||${teamNamesDigest}`)}`;
 }
 

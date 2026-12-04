@@ -3,6 +3,7 @@ import {
   computeDoublesTeamRivalries,
   DEFAULT_SETTINGS,
   getMatchPointBreakdown,
+  getMatchScoreAward,
   getTeamKey,
   validateDoublesMatchInput,
 } from '../domain.js';
@@ -340,10 +341,15 @@ export function openDoublesMatchModal({
         check.winningTeam === 1
           ? teamNameVal1OrDefault()
           : teamNameVal2OrDefault();
-      const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
-      const lossNote = lossPoints > 0 ? ` • perdedores +${lossPoints} pt` : '';
+      const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(s1, s2, currentSettings);
+      const lossNote =
+        loserPoints > 0
+          ? isDeuce && loserPoints > (currentSettings.pointsPerParticipation ?? 1)
+            ? ` • perdedores +${loserPoints} pts (jogo duro!)`
+            : ` • perdedores +${loserPoints} pt${loserPoints > 1 ? 's' : ''}`
+          : '';
       statusBanner.className = 'rule-status-banner is-ok';
-      statusBanner.innerHTML = `<span><strong>${escapeHtml(winNames)}</strong> venceram por <strong>${s1} × ${s2}</strong> (+${winPoints} pts cada${lossNote})</span>`;
+      statusBanner.innerHTML = `<span><strong>${escapeHtml(winNames)}</strong> venceram por <strong>${s1} × ${s2}</strong> (+${winnerPoints} pts cada${lossNote})</span>`;
       saveBtn.disabled = false;
       saveBtn.textContent = match ? `Salvar (${s1} × ${s2})` : `Salvar Placar • ${s1} × ${s2}`;
     } else if (
@@ -422,9 +428,14 @@ export function openDoublesMatchModal({
       teamNameInput2.value = team2NameVal;
     }
 
-    const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
+    const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(currentSettings);
+    const deuceAt = Number(currentSettings.pointsToWin || 7) - 1;
     const ptsLabel =
-      lossPoints > 0 ? `V +${winPoints} pts / J +${lossPoints} pt` : `Vitória = ${winPoints} pts`;
+      overtimeLossPoints > lossPoints
+        ? `V +${winPoints} / ${deuceAt}×${deuceAt}+ +${overtimeLossPoints} / D +${lossPoints}`
+        : lossPoints > 0
+          ? `V +${winPoints} pts / J +${lossPoints} pt`
+          : `Vitória = ${winPoints} pts`;
     scoreLabel1.textContent = teamNameVal1OrDefault();
     scoreLabel2.textContent = teamNameVal2OrDefault();
     ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
@@ -646,13 +657,27 @@ export function openDoublesTeamModal({
                 ? `Adicionado ${addedStamp}`
                 : '';
 
+            const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(
+              m.myScore,
+              m.oppScore,
+              state.settings,
+            );
+            const { lossPoints } = getMatchPointBreakdown(state.settings);
+            const resultText = m.won
+              ? `Vitória (+${winnerPoints} pts)`
+              : loserPoints > 0
+                ? isDeuce && loserPoints > lossPoints
+                  ? `Derrota • jogo duro (+${loserPoints} pts)`
+                  : `Derrota (+${loserPoints} pt${loserPoints > 1 ? 's' : ''})`
+                : 'Derrota';
+
             return `
               <div class="history-match-row rivalry-submatch-row">
                 <div class="history-match-left">
                   <div class="history-match-info">
                     <div class="history-match-sub">
                       <span class="${m.won ? 'diff-pos' : 'diff-neg'}" style="font-weight:700;">
-                        ${m.won ? 'Vitória' : 'Derrota'}
+                        ${resultText}
                       </span>
                       • ${escapeHtml(formatDateTime(m.playedAt))}
                       ${m.notes ? `• ${escapeHtml(m.notes)}` : ''}

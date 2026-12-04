@@ -1,5 +1,9 @@
 import { api } from '../api.js';
-import { computeHeadToHeadComparison, getMatchPointBreakdown } from '../domain.js';
+import {
+  computeHeadToHeadComparison,
+  getMatchPointBreakdown,
+  getMatchScoreAward,
+} from '../domain.js';
 import {
   AVATAR_COLORS,
   escapeHtml,
@@ -270,10 +274,15 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
     if (check.valid) {
       const winner = check.winnerId === p1.id ? p1 : p2;
-      const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
-      const lossNote = lossPoints > 0 ? ` • perdedor +${lossPoints} pt` : '';
+      const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(s1, s2, currentSettings);
+      const lossNote =
+        loserPoints > 0
+          ? isDeuce && loserPoints > (currentSettings.pointsPerParticipation ?? 1)
+            ? ` • perdedor +${loserPoints} pts (jogo duro!)`
+            : ` • perdedor +${loserPoints} pt${loserPoints > 1 ? 's' : ''}`
+          : '';
       statusBanner.className = 'rule-status-banner is-ok';
-      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${winPoints} pts${lossNote})</span>`;
+      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${winnerPoints} pts${lossNote})</span>`;
       saveBtn.disabled = false;
       saveBtn.textContent = match ? `Salvar (${s1} × ${s2})` : `Salvar Placar • ${s1} × ${s2}`;
     } else if (
@@ -330,9 +339,14 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     slotName2.textContent = getShortName(p2.name);
     scoreLabel1.textContent = getShortName(p1.name);
     scoreLabel2.textContent = getShortName(p2.name);
-    const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
+    const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(currentSettings);
+    const deuceAt = Number(currentSettings.pointsToWin || 7) - 1;
     const ptsLabel =
-      lossPoints > 0 ? `V +${winPoints} pts / J +${lossPoints} pt` : `Vitória = ${winPoints} pts`;
+      overtimeLossPoints > lossPoints
+        ? `V +${winPoints} / ${deuceAt}×${deuceAt}+ +${overtimeLossPoints} / D +${lossPoints}`
+        : lossPoints > 0
+          ? `V +${winPoints} pts / J +${lossPoints} pt`
+          : `Vitória = ${winPoints} pts`;
     ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
       currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
     } • ${ptsLabel}`;
@@ -1100,11 +1114,18 @@ export function openPlayerHistoryModal({
             ? `Adicionado ${addedStamp}`
             : '';
 
-        const { winPoints, lossPoints } = getMatchPointBreakdown(state.settings);
+        const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(
+          myScore,
+          oppScore,
+          state.settings,
+        );
+        const { lossPoints } = getMatchPointBreakdown(state.settings);
         const resultLabel = won
-          ? `Vitória (+${winPoints} pts)`
-          : lossPoints > 0
-            ? `Derrota (+${lossPoints} pt${lossPoints > 1 ? 's' : ''})`
+          ? `Vitória (+${winnerPoints} pts)`
+          : loserPoints > 0
+            ? isDeuce && loserPoints > lossPoints
+              ? `Derrota • jogo duro (+${loserPoints} pts)`
+              : `Derrota (+${loserPoints} pt${loserPoints > 1 ? 's' : ''})`
             : 'Derrota';
 
         return `
@@ -1253,7 +1274,15 @@ export function openPlayerHistoryModal({
  */
 export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose }) {
   const settings = state?.settings || {};
-  const { winBonus, winPoints, lossPoints } = getMatchPointBreakdown(settings);
+  const target = Number(settings.pointsToWin ?? 7);
+  const deuceScore = target - 1;
+  const {
+    winBonus,
+    overtimeLossBonus,
+    winPoints,
+    lossPoints,
+    overtimeLossPoints,
+  } = getMatchPointBreakdown(settings);
 
   const exActiveWins = 6;
   const exActiveLosses = 4;
@@ -1261,29 +1290,42 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
   const exShortWins = 3;
   const exShortPts = exShortWins * winPoints;
   const exLossOnlyPts = 10 * lossPoints;
+  const hasOvertimeBonus = overtimeLossBonus > 0;
 
   const { close } = createModalHost(
     modalRoot,
     'Como Funciona a Pontuação',
     `
-      <div class="scoring-info-grid">
+      <div class="${hasOvertimeBonus ? 'scoring-info-grid-3' : 'scoring-info-grid'}">
         <div class="scoring-info-pill is-win">
           <span class="scoring-info-pts tabular">+${winPoints} pt${winPoints === 1 ? '' : 's'}</span>
           <strong class="scoring-info-title">Vitória</strong>
           <span class="scoring-info-sub">
             ${
               lossPoints > 0
-                ? `${lossPoints} por jogar + ${winBonus} bônus`
+                ? `${lossPoints} jogo + ${winBonus} bônus`
                 : 'Vitória na partida'
             }
           </span>
         </div>
 
+        ${
+          hasOvertimeBonus
+            ? `
+              <div class="scoring-info-pill is-deuce">
+                <span class="scoring-info-pts tabular">+${overtimeLossPoints} pt${overtimeLossPoints === 1 ? '' : 's'}</span>
+                <strong class="scoring-info-title">Derrota ${deuceScore}×${deuceScore}+</strong>
+                <span class="scoring-info-sub">Jogo duro (subiu!)</span>
+              </div>
+            `
+            : ''
+        }
+
         <div class="scoring-info-pill is-play">
           <span class="scoring-info-pts tabular">+${lossPoints} pt${lossPoints === 1 ? '' : 's'}</span>
-          <strong class="scoring-info-title">${lossPoints > 0 ? 'Derrota (Jogou)' : 'Derrota'}</strong>
+          <strong class="scoring-info-title">${hasOvertimeBonus ? 'Derrota comum' : lossPoints > 0 ? 'Derrota (Jogou)' : 'Derrota'}</strong>
           <span class="scoring-info-sub">
-            ${lossPoints > 0 ? 'Ganhou ponto só por jogar' : 'Sem ponto de participação'}
+            ${lossPoints > 0 ? 'Só por jogar' : 'Sem ponto'}
           </span>
         </div>
       </div>
@@ -1291,7 +1333,7 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
       <div class="scoring-info-section">
         <h3 class="card-title">Por que esse sistema é mais justo?</h3>
         <p class="scoring-info-text">
-          Em campeonatos de mesa, quem joga bastante merece vantagem sobre quem joga só 3 partidas e para nos 100%. Aqui, <strong>todo jogo conta pontos</strong> e vencer multiplica sua vantagem:
+          Quem joga bastante e vence fica à frente de quem só jogou 3 partidas para proteger 100%. E se o jogo foi apertado até <strong>${deuceScore}×${deuceScore}</strong> (ex.: <strong>15×13</strong> ou <strong>8×6</strong>), o derrotado ganha <strong>+${overtimeLossPoints} pts</strong> em vez de +${lossPoints} pt — diferente de perder de ${target}×0!
         </p>
 
         <div class="scoring-example-list">
@@ -1310,14 +1352,27 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
             <span class="pts-pill tabular">${exShortPts} pts</span>
           </div>
           ${
+            hasOvertimeBonus
+              ? `
+                <div class="scoring-example-row is-deuce-ex">
+                  <div>
+                    <strong>Derrota apertada (ex.: 15×13 ou 8×6)</strong>
+                    <span>Chegou em ${deuceScore}×${deuceScore} e vendeu caro</span>
+                  </div>
+                  <span class="pts-pill tabular">+${overtimeLossPoints} pts</span>
+                </div>
+              `
+              : ''
+          }
+          ${
             lossPoints > 0
               ? `
                 <div class="scoring-example-row is-muted">
                   <div>
-                    <strong>10 jogos • 0V - 10D</strong>
-                    <span>0% de vitórias</span>
+                    <strong>Derrota comum (ex.: ${target}×0) / 0V - 10D</strong>
+                    <span>+${lossPoints} pt por jogo (10D = ${exLossOnlyPts} pts)</span>
                   </div>
-                  <span class="pts-pill tabular">${exLossOnlyPts} pts</span>
+                  <span class="pts-pill tabular">+${lossPoints} pt</span>
                 </div>
               `
               : ''
@@ -1332,7 +1387,7 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
           <li><strong>2º Mais Vitórias (V)</strong> — em empate de pontos, quem venceu mais fica na frente.</li>
           <li><strong>3º Confronto Direto</strong> — resultado entre os empatados (no X1).</li>
           <li><strong>4º Saldo de Pontos (SP)</strong> e depois <strong>Pontos Pró</strong>.</li>
-          <li><strong>Regra da mesa:</strong> 1 set até <strong>${escapeHtml(settings.pointsToWin ?? 7)} pontos</strong> (${settings.winByTwo ? 'vai a 2 no empate' : 'placar direto'}).</li>
+          <li><strong>Regra da mesa:</strong> 1 set até <strong>${escapeHtml(target)} pontos</strong> (${settings.winByTwo ? 'vai a 2 no empate' : 'placar direto'}).</li>
         </ol>
       </div>
 
@@ -1401,7 +1456,9 @@ export function openStandingsModal({
       })
       .join('');
 
-    const { winPoints, lossPoints, winBonus } = getMatchPointBreakdown(settings);
+    const { winPoints, lossPoints, overtimeLossPoints, overtimeLossBonus } =
+      getMatchPointBreakdown(settings);
+    const deuceAt = Number(settings.pointsToWin || 7) - 1;
 
     return `
       <div class="segmented" style="margin-bottom:12px;">
@@ -1435,14 +1492,15 @@ export function openStandingsModal({
       <div class="tiebreak-card" style="padding:8px 0 0;display:flex;flex-direction:column;gap:4px;">
         <div>
           <strong>Pontuação justa:</strong>
-          ${
+          Vitória = <strong>+${winPoints} pts</strong>${
+            overtimeLossBonus > 0
+              ? ` • Derrota no ${deuceAt}×${deuceAt}+ = <strong>+${overtimeLossPoints} pts</strong>`
+              : ''
+          }${
             lossPoints > 0
-              ? `Jogou = <strong>+${lossPoints} pt${lossPoints > 1 ? 's' : ''}</strong> • Venceu = <strong>+${winBonus} pts bônus</strong> (<strong>${winPoints} pts</strong> na vitória / <strong>${lossPoints} pt${lossPoints > 1 ? 's' : ''}</strong> na derrota).`
-              : `Vitória = <strong>${winPoints} pts</strong>.`
+              ? ` • Derrota comum = <strong>+${lossPoints} pt${lossPoints > 1 ? 's' : ''}</strong>.`
+              : '.'
           }
-        </div>
-        <div>
-          <strong>Por que funciona:</strong> quem joga mais acumula pontos em vez de ficar atrás de alguém com 100% em só 3 jogos — e como vencer vale ${winPoints}× mais que jogar, só perder não ultrapassa quem vence.
         </div>
         <div>
           <strong>Regras & Desempate:</strong> 1 set até <strong>${settings.pointsToWin} pts</strong> (${settings.winByTwo ? 'vai a 2' : 'direto'}) • Pontos → Vitórias → ${isDoubles ? '' : 'Confronto Direto → '}Saldo de Pontos → Pontos Pró.
@@ -1619,6 +1677,21 @@ export function openSettingsModal({
             />
           </div>
           <div class="field-group">
+            <label class="field-label" for="set-pts-victory">Bônus vitória</label>
+            <input
+              type="number"
+              inputmode="numeric"
+              id="set-pts-victory"
+              class="input"
+              min="1"
+              max="10"
+              value="${settings.pointsPerWin}"
+            />
+          </div>
+        </div>
+
+        <div class="filter-row">
+          <div class="field-group">
             <label class="field-label" for="set-pts-participation">Pts por jogar</label>
             <input
               type="number"
@@ -1631,15 +1704,15 @@ export function openSettingsModal({
             />
           </div>
           <div class="field-group">
-            <label class="field-label" for="set-pts-victory">Bônus vitória</label>
+            <label class="field-label" for="set-pts-overtime-loss">Bônus derrota ${settings.pointsToWin - 1}×${settings.pointsToWin - 1}+</label>
             <input
               type="number"
               inputmode="numeric"
-              id="set-pts-victory"
+              id="set-pts-overtime-loss"
               class="input"
-              min="1"
-              max="10"
-              value="${settings.pointsPerWin}"
+              min="0"
+              max="3"
+              value="${settings.overtimeLossBonus ?? 1}"
             />
           </div>
         </div>
@@ -1689,19 +1762,29 @@ export function openSettingsModal({
     { onClose },
   );
 
+  const pointsWinInput = modalRoot.querySelector('#set-points-win');
   const ptsParticipationInput = modalRoot.querySelector('#set-pts-participation');
+  const ptsOvertimeInput = modalRoot.querySelector('#set-pts-overtime-loss');
   const ptsVictoryInput = modalRoot.querySelector('#set-pts-victory');
   const ptsPreviewEl = modalRoot.querySelector('#set-pts-preview');
   const syncPtsPreview = () => {
+    const target = Number(pointsWinInput?.value || 7);
     const base = Math.max(0, Number(ptsParticipationInput?.value || 0));
     const bonus = Math.max(1, Number(ptsVictoryInput?.value || 1));
+    const otBonus = Math.max(0, Number(ptsOvertimeInput?.value || 0));
+    const winTotal = base + bonus;
+    const otTotal = base + otBonus;
     ptsPreviewEl.textContent =
-      base > 0
-        ? `Pontuação ativa: quem joga ganha +${base} pt${base > 1 ? 's' : ''}; quem vence leva ${base} + ${bonus} = ${base + bonus} pts no total.`
-        : `Pontuação ativa: apenas o vencedor pontua (+${bonus} pts por vitória).`;
+      otBonus > 0
+        ? `Ativo: Vitória = +${winTotal} pts • Derrota ${target - 1}×${target - 1}+ = +${otTotal} pts • Derrota comum = +${base} pt${base === 1 ? '' : 's'}.`
+        : base > 0
+          ? `Ativo: Vitória = +${winTotal} pts • Derrota = +${base} pt${base === 1 ? '' : 's'}.`
+          : `Ativo: apenas o vencedor pontua (+${winTotal} pts por vitória).`;
   };
   syncPtsPreview();
+  pointsWinInput?.addEventListener('input', syncPtsPreview);
   ptsParticipationInput?.addEventListener('input', syncPtsPreview);
+  ptsOvertimeInput?.addEventListener('input', syncPtsPreview);
   ptsVictoryInput?.addEventListener('input', syncPtsPreview);
 
   modalRoot.querySelector('#settings-form').addEventListener('submit', async (event) => {
@@ -1709,8 +1792,9 @@ export function openSettingsModal({
     try {
       const res = await api.updateSettings({
         championshipName: modalRoot.querySelector('#set-champ-name').value.trim(),
-        pointsToWin: Number(modalRoot.querySelector('#set-points-win').value),
+        pointsToWin: Number(pointsWinInput.value),
         pointsPerParticipation: Number(ptsParticipationInput.value),
+        overtimeLossBonus: Number(ptsOvertimeInput.value),
         pointsPerWin: Number(ptsVictoryInput.value),
         winByTwo: modalRoot.querySelector('#set-win-by-two').checked,
       });

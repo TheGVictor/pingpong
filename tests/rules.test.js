@@ -7,6 +7,7 @@ import {
   computeHeadToHead,
   computeHeadToHeadComparison,
   computeStandings,
+  getMatchScoreAward,
   sanitizePhotoUrl,
   validateMatchInput,
   validateSettings,
@@ -93,11 +94,11 @@ test('computeStandings awards 4 pts on win (1 play + 3 bonus) and 1 pt on loss w
   players.push({ id: 4, name: 'Iuri Hidalgo', color: '#6a1b9a', active: true });
 
   const matches = [
-    // Gabriel beats Harlen 7x6
-    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 6, playedAt: '2026-12-02T10:00:00Z' },
-    // Harlen crushes Iuri 7x0 -> Harlen 1V-1D (3 pts, diff +6)
+    // Gabriel beats Harlen 7x5 (standard loss -> both tie at 5 pts with 1V-1D)
+    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 5, playedAt: '2026-12-02T10:00:00Z' },
+    // Harlen crushes Iuri 7x0 -> Harlen 1V-1D (5 pts, diff +5)
     { id: 2, player1Id: 2, player2Id: 4, score1: 7, score2: 0, playedAt: '2026-12-02T10:10:00Z' },
-    // Leonardo beats Gabriel 7x5 -> Gabriel 1V-1D (3 pts, diff -1), Leonardo 1V-0D
+    // Leonardo beats Gabriel 7x5 -> Gabriel 1V-1D (5 pts, diff 0), Leonardo 1V-0D
     { id: 3, player1Id: 3, player2Id: 1, score1: 7, score2: 5, playedAt: '2026-12-02T10:20:00Z' },
     // Iuri beats Leonardo 7x5 -> Leonardo 1V-1D (3 pts), Iuri 1V-1D (3 pts)
     // Wait: let's keep Leonardo at 6 pts (2 wins) so ONLY Gabriel and Harlen tie at 3 pts!
@@ -371,4 +372,82 @@ test('fair points system ranks 10 games / 6 wins ahead of 3 games / 3 wins while
   assert.equal(validateSettings({ pointsPerParticipation: 2 }).settings.pointsPerParticipation, 2);
   assert.equal(validateSettings({ pointsPerParticipation: -1 }).valid, false);
   assert.equal(validateSettings({ pointsPerParticipation: 6 }).valid, false);
+});
+
+test('deuce/overtime loss (6x6+ such as 15x13, 8x6, or 7x6) awards 2 pts while 7x0 awards 1 pt across singles and doubles', () => {
+  // Unit score award check
+  assert.deepEqual(getMatchScoreAward(7, 0, DEFAULT_SETTINGS), {
+    isDeuce: false,
+    winnerPoints: 4,
+    loserPoints: 1,
+  });
+  assert.deepEqual(getMatchScoreAward(7, 5, DEFAULT_SETTINGS), {
+    isDeuce: false,
+    winnerPoints: 4,
+    loserPoints: 1,
+  });
+  assert.deepEqual(getMatchScoreAward(7, 6, DEFAULT_SETTINGS), {
+    isDeuce: true,
+    winnerPoints: 4,
+    loserPoints: 2,
+  });
+  assert.deepEqual(getMatchScoreAward(15, 13, { ...DEFAULT_SETTINGS, winByTwo: true }), {
+    isDeuce: true,
+    winnerPoints: 4,
+    loserPoints: 2,
+  });
+
+  const players = [
+    { id: 1, name: 'Vencedor', color: '#0f4c81', active: true },
+    { id: 2, name: 'Lutou 15x13', color: '#e65100', active: true },
+    { id: 3, name: 'Levou 7x0', color: '#00796b', active: true },
+    { id: 4, name: 'Parceiro', color: '#6a1b9a', active: true },
+  ];
+
+  const singlesMatches = [
+    { id: 1, player1Id: 1, player2Id: 2, score1: 15, score2: 13, playedAt: '2026-12-04T12:00:00Z' },
+    { id: 2, player1Id: 1, player2Id: 3, score1: 7, score2: 0, playedAt: '2026-12-04T12:10:00Z' },
+  ];
+  const standings = computeStandings(players, singlesMatches, {
+    ...DEFAULT_SETTINGS,
+    winByTwo: true,
+  });
+  const byId = new Map(standings.map((r) => [r.playerId, r]));
+  assert.equal(byId.get(1).championshipPoints, 8);
+  assert.equal(byId.get(2).championshipPoints, 2); // Lost 15x13 -> 2 pts!
+  assert.equal(byId.get(3).championshipPoints, 1); // Lost 7x0 -> 1 pt!
+  assert.equal(byId.get(2).rank < byId.get(3).rank, true);
+
+  // Doubles mirrors identical rule for both players and teams
+  const doublesMatches = [
+    {
+      id: 1,
+      team1Player1Id: 1,
+      team1Player2Id: 4,
+      team2Player1Id: 2,
+      team2Player2Id: 3,
+      score1: 8,
+      score2: 6,
+      playedAt: '2026-12-04T12:20:00Z',
+    },
+  ];
+  const dStandings = computeDoublesStandings(players, doublesMatches, {
+    ...DEFAULT_SETTINGS,
+    winByTwo: true,
+  });
+  const dById = new Map(dStandings.map((r) => [r.playerId, r]));
+  assert.equal(dById.get(1).championshipPoints, 4);
+  assert.equal(dById.get(2).championshipPoints, 2);
+
+  const dTeams = computeDoublesTeams(players, doublesMatches, dStandings, {
+    ...DEFAULT_SETTINGS,
+    winByTwo: true,
+  });
+  assert.equal(dTeams.find((t) => t.teamKey === '1:4').championshipPoints, 4);
+  assert.equal(dTeams.find((t) => t.teamKey === '2:3').championshipPoints, 2);
+
+  // Validation guards keep overtimeLossBonus < pointsPerWin
+  assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: 1 }).valid, true);
+  assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: 3 }).valid, false);
+  assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: -1 }).valid, false);
 });
