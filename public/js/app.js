@@ -21,6 +21,7 @@ import {
   openMatchModal,
   openPlayerHistoryModal,
   openPlayerModal,
+  openScoringInfoModal,
   openSettingsModal,
   openStandingsModal,
 } from './components/modals.js';
@@ -682,6 +683,19 @@ const openSettings = () => {
   });
 };
 
+const openScoringInfo = () => {
+  if (!appState) return;
+  const marker = { type: 'info' };
+  activeModal = marker;
+  openScoringInfoModal({
+    modalRoot,
+    state: appState,
+    onOpenSettings: openSettings,
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
+};
+
+document.getElementById('open-scoring-info-btn')?.addEventListener('click', openScoringInfo);
 document.getElementById('open-settings-btn').addEventListener('click', openSettings);
 rulesBadgeBtn.addEventListener('click', openSettings);
 

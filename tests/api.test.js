@@ -264,6 +264,7 @@ test('serves mobile-first static assets and blocks path traversal', async () => 
     assert.match(htmlRes.headers.get('content-type'), /text\/html/);
     const html = await htmlRes.text();
     assert.match(html, /WTT - Senac World/);
+    assert.match(html, /id="open-scoring-info-btn"/);
 
     const cssRes = await fetch(`${ctx.baseUrl}/styles.css`);
     assert.equal(cssRes.status, 200);

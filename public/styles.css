@@ -312,11 +312,22 @@ button {
 }
 
 .icon-btn-header {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-color: rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
+}
+
+@media (max-width: 430px) {
+  .top-actions {
+    gap: 5px;
+  }
+
+  .icon-btn-header {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 .icon-btn-danger {
@@ -3465,4 +3476,114 @@ body.modal-open {
   color: var(--text-muted);
   min-width: 20px;
   text-align: center;
+}
+
+/* Scoring Info Modal */
+.scoring-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.scoring-info-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  padding: 12px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.scoring-info-pill.is-win {
+  background: var(--win-soft);
+  border-color: #a7f3d0;
+  color: var(--win);
+}
+
+.scoring-info-pill.is-play {
+  background: var(--primary-soft);
+  border-color: #bfdbfe;
+  color: var(--primary);
+}
+
+.scoring-info-pts {
+  font-size: 1.45rem;
+  font-weight: 900;
+  line-height: 1.05;
+}
+
+.scoring-info-title {
+  font-size: 0.85rem;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.scoring-info-sub {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.scoring-info-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scoring-info-text {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.scoring-example-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scoring-example-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 0.83rem;
+}
+
+.scoring-example-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.scoring-example-row > div span {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.scoring-example-row.is-top {
+  background: var(--win-soft);
+  border-color: #a7f3d0;
+}
+
+.scoring-example-row.is-muted {
+  opacity: 0.82;
+}
+
+.scoring-rules-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
 }

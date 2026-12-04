@@ -1248,6 +1248,113 @@ export function openPlayerHistoryModal({
   });
 }
 
+/**
+ * Informational modal explaining the fair points system, examples, and tiebreakers.
+ */
+export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose }) {
+  const settings = state?.settings || {};
+  const { winBonus, winPoints, lossPoints } = getMatchPointBreakdown(settings);
+
+  const exActiveWins = 6;
+  const exActiveLosses = 4;
+  const exActivePts = exActiveWins * winPoints + exActiveLosses * lossPoints;
+  const exShortWins = 3;
+  const exShortPts = exShortWins * winPoints;
+  const exLossOnlyPts = 10 * lossPoints;
+
+  const { close } = createModalHost(
+    modalRoot,
+    'Como Funciona a Pontuação',
+    `
+      <div class="scoring-info-grid">
+        <div class="scoring-info-pill is-win">
+          <span class="scoring-info-pts tabular">+${winPoints} pt${winPoints === 1 ? '' : 's'}</span>
+          <strong class="scoring-info-title">Vitória</strong>
+          <span class="scoring-info-sub">
+            ${
+              lossPoints > 0
+                ? `${lossPoints} por jogar + ${winBonus} bônus`
+                : 'Vitória na partida'
+            }
+          </span>
+        </div>
+
+        <div class="scoring-info-pill is-play">
+          <span class="scoring-info-pts tabular">+${lossPoints} pt${lossPoints === 1 ? '' : 's'}</span>
+          <strong class="scoring-info-title">${lossPoints > 0 ? 'Derrota (Jogou)' : 'Derrota'}</strong>
+          <span class="scoring-info-sub">
+            ${lossPoints > 0 ? 'Ganhou ponto só por jogar' : 'Sem ponto de participação'}
+          </span>
+        </div>
+      </div>
+
+      <div class="scoring-info-section">
+        <h3 class="card-title">Por que esse sistema é mais justo?</h3>
+        <p class="scoring-info-text">
+          Em campeonatos de mesa, quem joga bastante merece vantagem sobre quem joga só 3 partidas e para nos 100%. Aqui, <strong>todo jogo conta pontos</strong> e vencer multiplica sua vantagem:
+        </p>
+
+        <div class="scoring-example-list">
+          <div class="scoring-example-row is-top">
+            <div>
+              <strong>10 jogos • 6V - 4D</strong>
+              <span>60% de vitórias</span>
+            </div>
+            <span class="pts-pill tabular">${exActivePts} pts</span>
+          </div>
+          <div class="scoring-example-row">
+            <div>
+              <strong>3 jogos • 3V - 0D</strong>
+              <span>100% de vitórias</span>
+            </div>
+            <span class="pts-pill tabular">${exShortPts} pts</span>
+          </div>
+          ${
+            lossPoints > 0
+              ? `
+                <div class="scoring-example-row is-muted">
+                  <div>
+                    <strong>10 jogos • 0V - 10D</strong>
+                    <span>0% de vitórias</span>
+                  </div>
+                  <span class="pts-pill tabular">${exLossOnlyPts} pts</span>
+                </div>
+              `
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="scoring-info-section">
+        <h3 class="card-title">Critérios de Desempate e Regras</h3>
+        <ol class="scoring-rules-list">
+          <li><strong>1º Pontos (PTS)</strong> — vale tanto no <strong>Individual (X1)</strong> quanto no <strong>Modo Dupla</strong>.</li>
+          <li><strong>2º Mais Vitórias (V)</strong> — em empate de pontos, quem venceu mais fica na frente.</li>
+          <li><strong>3º Confronto Direto</strong> — resultado entre os empatados (no X1).</li>
+          <li><strong>4º Saldo de Pontos (SP)</strong> e depois <strong>Pontos Pró</strong>.</li>
+          <li><strong>Regra da mesa:</strong> 1 set até <strong>${escapeHtml(settings.pointsToWin ?? 7)} pontos</strong> (${settings.winByTwo ? 'vai a 2 no empate' : 'placar direto'}).</li>
+        </ol>
+      </div>
+
+      <div class="modal-actions">
+        ${
+          onOpenSettings
+            ? '<button type="button" id="scoring-info-settings-btn" class="btn btn-secondary">Ajustar Regras</button>'
+            : ''
+        }
+        <button type="button" id="scoring-info-close-btn" class="btn btn-primary">Entendi</button>
+      </div>
+    `,
+    { onClose },
+  );
+
+  modalRoot.querySelector('#scoring-info-close-btn')?.addEventListener('click', close);
+  modalRoot.querySelector('#scoring-info-settings-btn')?.addEventListener('click', () => {
+    close();
+    onOpenSettings?.();
+  });
+}
+
 export function openStandingsModal({
   modalRoot,
   state,
