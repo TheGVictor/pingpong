@@ -572,7 +572,6 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
         playerId,
         p2Id ? String(p2Id) : '',
       ),
-    onEditPlayer: (player) => handleOpenPlayerModal(player, playerId),
     onEditMatch: (match, filterVal) => handleOpenMatchModal({ match }, playerId, filterVal || ''),
     onPhotoUpdated: (nextState, filterVal) => {
       applyNewState(nextState, { isLocalMutation: true });

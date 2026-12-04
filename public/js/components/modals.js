@@ -933,7 +933,6 @@ export function openPlayerHistoryModal({
   initialOpponentFilter = '',
   onPlayWithPlayer,
   onChallengePlayer,
-  onEditPlayer,
   onEditMatch,
   onDeleteMatch,
   onPhotoUpdated,
@@ -1003,10 +1002,9 @@ export function openPlayerHistoryModal({
       <div id="history-filter-banner" class="history-filter-banner" hidden></div>
       <div id="history-kpi-strip" class="kpi-strip"></div>
 
-      <div class="modal-actions" style="flex-wrap:wrap;">
+      <div class="modal-actions">
         <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
         <button type="button" id="profile-challenge-btn" class="btn btn-secondary">⚔️ Desafiar</button>
-        <button type="button" id="profile-edit-btn" class="btn btn-secondary">Editar / Foto</button>
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -1261,11 +1259,6 @@ export function openPlayerHistoryModal({
   modalRoot.querySelector('#profile-challenge-btn')?.addEventListener('click', () => {
     close();
     onChallengePlayer?.(playerId);
-  });
-
-  modalRoot.querySelector('#profile-edit-btn')?.addEventListener('click', () => {
-    close();
-    onEditPlayer(player);
   });
 }
 
