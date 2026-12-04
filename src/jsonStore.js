@@ -345,6 +345,7 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       for (const c of doc.challenges) {
         if (
           c.status === 'open' &&
+          c.acceptanceStatus === 'accepted' &&
           ((c.challengerId === p1.id && c.challengedId === p2.id) ||
             (c.challengerId === p2.id && c.challengedId === p1.id))
         ) {
@@ -608,9 +609,17 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
     async listChallenges() {
       const doc = await ensureDoc();
-      return [...doc.challenges].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id,
-      );
+      return [...doc.challenges]
+        .map((c) => ({ acceptanceStatus: 'pending', acceptedAt: null, ...c }))
+        .sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id,
+        );
+    },
+
+    async getChallengeById(id) {
+      const doc = await ensureDoc();
+      const ch = doc.challenges.find((c) => c.id === Number(id));
+      return ch ? { acceptanceStatus: 'pending', acceptedAt: null, ...ch } : null;
     },
 
     async createChallenge({ challengerId, challengedId, message = '', addedBy = null }) {
@@ -643,13 +652,58 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         challengedId: p2.id,
         message: validation.message,
         status: 'open',
+        acceptanceStatus: 'pending',
+        acceptedAt: null,
         matchId: null,
         createdAt: new Date().toISOString(),
         resolvedAt: null,
         createdByUserId: addedBy?.userId ?? null,
         createdByName: normalizeName(addedBy?.name || ''),
+        respondedByUserId: null,
+        respondedByName: '',
       };
       doc.challenges.push(challenge);
+      await save(doc);
+      return { challenge };
+    },
+
+    async acceptChallenge(id, respondedBy = null) {
+      const doc = await ensureDoc();
+      const challenge = doc.challenges.find((c) => c.id === Number(id));
+      if (!challenge) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      if (challenge.status !== 'open') {
+        return { error: 'Este desafio já foi encerrado.', status: 400 };
+      }
+      if (challenge.acceptanceStatus === 'accepted') {
+        return { error: 'Este desafio já foi aceito.', status: 400 };
+      }
+      challenge.acceptanceStatus = 'accepted';
+      challenge.acceptedAt = new Date().toISOString();
+      challenge.respondedByUserId = respondedBy?.userId ?? null;
+      challenge.respondedByName = normalizeName(respondedBy?.name || '');
+      await save(doc);
+      return { challenge };
+    },
+
+    async declineChallenge(id, respondedBy = null) {
+      const doc = await ensureDoc();
+      const challenge = doc.challenges.find((c) => c.id === Number(id));
+      if (!challenge) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      if (challenge.status !== 'open') {
+        return { error: 'Este desafio já foi encerrado.', status: 400 };
+      }
+      if (challenge.acceptanceStatus === 'accepted') {
+        return { error: 'Desafio já foi aceito — use Cancelar se a partida não for ocorrer.', status: 400 };
+      }
+      challenge.status = 'declined';
+      challenge.acceptanceStatus = 'declined';
+      challenge.resolvedAt = new Date().toISOString();
+      challenge.respondedByUserId = respondedBy?.userId ?? null;
+      challenge.respondedByName = normalizeName(respondedBy?.name || '');
       await save(doc);
       return { challenge };
     },

@@ -229,6 +229,30 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
 
     const created = await browserRepo.createPlayer({ name: 'Novo Local' });
     assert.equal(created.state.players.length, 8);
+
+    // Offline challenge flow: create (player 1 -> 2), accept as Harlen (player 2), resolve with +5 / -1
+    const ch = await browserRepo.createChallenge({ challengerId: p1.id, challengedId: p2.id });
+    assert.equal(ch.challenge.acceptanceStatus, 'pending');
+    const acc = await browserRepo.acceptChallenge(ch.challenge.id);
+    assert.equal(acc.challenge.acceptanceStatus, 'accepted');
+    const chPlayed = await browserRepo.createMatch({
+      player1Id: p1.id,
+      player2Id: p2.id,
+      score1: 7,
+      score2: 2,
+    });
+    assert.equal(
+      chPlayed.state.challenges.find((c) => c.id === ch.challenge.id).status,
+      'completed',
+    );
+    assert.equal(
+      chPlayed.state.standings.find((s) => s.playerId === p1.id).championshipPoints,
+      9,
+    );
+    assert.equal(
+      chPlayed.state.standings.find((s) => s.playerId === p2.id).championshipPoints,
+      0,
+    );
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;

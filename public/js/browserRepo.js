@@ -347,6 +347,28 @@ export function createBrowserStore() {
       );
       return { challenge: result.challenge, state: await buildState() };
     },
+    async acceptChallenge(id) {
+      const me = await getAuthMe();
+      const existing = await repo.getChallengeById(id);
+      if (me.user && existing && Number(me.user.linkedPlayerId) !== Number(existing.challengedId)) {
+        throw new Error('Somente o jogador desafiado pode aceitar este desafio.');
+      }
+      const result = assertOk(
+        await repo.acceptChallenge(id, me.user ? { userId: me.user.id, name: me.user.name } : null),
+      );
+      return { challenge: result.challenge, state: await buildState() };
+    },
+    async declineChallenge(id) {
+      const me = await getAuthMe();
+      const existing = await repo.getChallengeById(id);
+      if (me.user && existing && Number(me.user.linkedPlayerId) !== Number(existing.challengedId)) {
+        throw new Error('Somente o jogador desafiado pode negar este desafio.');
+      }
+      const result = assertOk(
+        await repo.declineChallenge(id, me.user ? { userId: me.user.id, name: me.user.name } : null),
+      );
+      return { challenge: result.challenge, state: await buildState() };
+    },
     async cancelChallenge(id) {
       const result = assertOk(await repo.cancelChallenge(id));
       return { challenge: result.challenge, state: await buildState() };

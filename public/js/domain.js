@@ -35,6 +35,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   championshipName: 'WTT - Senac World',
 });
 
+export const CHALLENGE_WIN_POINTS = 5;
+export const CHALLENGE_LOSS_POINTS = -1;
+
 /**
  * Compute per-match scoring breakdown: every participant earns base play points,
  * deuce/overtime losers earn a tight-match bonus, and winners earn the win bonus.
@@ -54,6 +57,8 @@ export function getMatchPointBreakdown(settings = DEFAULT_SETTINGS) {
     winPoints: participationPoints + winBonus,
     lossPoints: participationPoints,
     overtimeLossPoints: participationPoints + overtimeLossBonus,
+    challengeWinPoints: CHALLENGE_WIN_POINTS,
+    challengeLossPoints: CHALLENGE_LOSS_POINTS,
   };
 }
 
@@ -68,7 +73,20 @@ export function isDeuceMatch(score1, score2, settings = DEFAULT_SETTINGS) {
 /**
  * Compute exact championship points awarded to winner and loser of a single match.
  */
-export function getMatchScoreAward(score1, score2, settings = DEFAULT_SETTINGS) {
+export function getMatchScoreAward(
+  score1,
+  score2,
+  settings = DEFAULT_SETTINGS,
+  options = {},
+) {
+  if (options?.isChallenge) {
+    return {
+      isDeuce: false,
+      isChallenge: true,
+      winnerPoints: CHALLENGE_WIN_POINTS,
+      loserPoints: CHALLENGE_LOSS_POINTS,
+    };
+  }
   const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(settings);
   const isDeuce = isDeuceMatch(score1, score2, settings);
   return {
@@ -328,17 +346,43 @@ export function validateChallengeInput({ challengerId, challengedId, message = '
   return { valid: true, challengerId: c1, challengedId: c2, message: cleanMessage };
 }
 
+export function isMatchLinkedToChallenge(match, challenge) {
+  if (!match || !challenge) return false;
+  return (
+    (Number(match.player1Id) === Number(challenge.challengerId) &&
+      Number(match.player2Id) === Number(challenge.challengedId)) ||
+    (Number(match.player1Id) === Number(challenge.challengedId) &&
+      Number(match.player2Id) === Number(challenge.challengerId))
+  );
+}
+
+export function buildChallengeMatchMap(challenges = []) {
+  const map = new Map();
+  for (const c of Array.isArray(challenges) ? challenges : []) {
+    if (c?.status === 'completed' && c?.acceptanceStatus === 'accepted' && c?.matchId) {
+      map.set(Number(c.matchId), c);
+    }
+  }
+  return map;
+}
+
 /**
  * Compute championship standings sorted by:
- * 1. Championship points (3 per win)
+ * 1. Championship points
  * 2. Wins
  * 3. Head-to-head mini-league among tied players
  * 4. Overall point difference (PF - PS)
  * 5. Overall points scored (PF)
  * 6. Alphabetical order (pt-BR)
  */
-export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) {
+export function computeStandings(
+  players,
+  matches,
+  settings = DEFAULT_SETTINGS,
+  options = {},
+) {
   const statsById = new Map();
+  const challengeMatchMap = buildChallengeMatchMap(options?.challenges);
 
   for (const player of players) {
     statsById.set(player.id, {
@@ -379,7 +423,12 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
     p2.pointsFor += match.score2;
     p2.pointsAgainst += match.score1;
 
-    const { winnerPoints, loserPoints } = getMatchScoreAward(match.score1, match.score2, settings);
+    const linkedChallenge = challengeMatchMap.get(Number(match.id));
+    const isChallenge =
+      Boolean(match.isChallenge) || isMatchLinkedToChallenge(match, linkedChallenge);
+    const { winnerPoints, loserPoints } = getMatchScoreAward(match.score1, match.score2, settings, {
+      isChallenge,
+    });
 
     if (match.score1 > match.score2) {
       p1.wins += 1;
@@ -1038,7 +1087,7 @@ export function computeStateRevision({
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => `${k}:${v?.playerId || ''}`)
         .join(',');
-      return `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.matchId || ''}:${c.message || ''}:${betsEntries}`;
+      return `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.acceptanceStatus || 'pending'}:${c.matchId || ''}:${c.message || ''}:${betsEntries}`;
     })
     .join('|');
 
@@ -1066,12 +1115,15 @@ export function buildChampionshipSnapshot({
   revision = null,
 }) {
   const playerMap = new Map(players.map((p) => [p.id, p]));
+  const challengeMatchMap = buildChallengeMatchMap(challenges);
 
   const enrichedMatches = [...matches]
     .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id)
     .map((m) => {
       const p1 = playerMap.get(m.player1Id);
       const p2 = playerMap.get(m.player2Id);
+      const linkedChallenge = challengeMatchMap.get(Number(m.id));
+      const isChallenge = isMatchLinkedToChallenge(m, linkedChallenge);
       return {
         ...m,
         player1Name: p1?.name ?? 'Jogador removido',
@@ -1081,6 +1133,8 @@ export function buildChampionshipSnapshot({
         player2Color: p2?.color ?? '#64748b',
         player2PhotoUrl: p2?.photoUrl ?? '',
         winnerId: m.score1 > m.score2 ? m.player1Id : m.player2Id,
+        isChallenge,
+        challengeId: isChallenge ? linkedChallenge.id : null,
         addedByUserId: m.addedByUserId ?? null,
         addedByName: m.addedByName || '',
       };
@@ -1132,6 +1186,10 @@ export function buildChampionshipSnapshot({
       }
       return {
         ...c,
+        acceptanceStatus: c.acceptanceStatus || 'pending',
+        acceptedAt: c.acceptedAt || null,
+        respondedByUserId: c.respondedByUserId ?? null,
+        respondedByName: c.respondedByName || '',
         challengerName: challenger?.name ?? 'Jogador removido',
         challengerColor: challenger?.color ?? '#64748b',
         challengerPhotoUrl: challenger?.photoUrl ?? '',
@@ -1146,7 +1204,7 @@ export function buildChampionshipSnapshot({
       };
     });
 
-  const standings = computeStandings(players, matches, settings);
+  const standings = computeStandings(players, matches, settings, { challenges });
   const standingsById = new Map(standings.map((row) => [row.playerId, row]));
 
   const doublesStandings = computeDoublesStandings(players, doublesMatches, settings);

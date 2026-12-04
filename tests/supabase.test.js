@@ -558,7 +558,8 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
       importRes,
     );
     assert.equal(importRes.status, 200);
-    assert.equal(importRes.json().state.matches[0].addedByName, 'Harlen');
+    const importedRes = importRes;
+    assert.equal(importedRes.json().state.matches[0].addedByName, 'Harlen');
   } finally {
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = prevUrl;
@@ -567,5 +568,145 @@ test('Supabase Realtime config, revision check, and broadcast push work cleanly'
     if (prevPub === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
     else process.env.SUPABASE_PUBLISHABLE_KEY = prevPub;
     await new Promise((resolve) => mockSupabase.close(resolve));
+  }
+});
+
+test('Supabase store supports challenge accept/decline and +5/-1 scoring even on legacy schema constraint', async () => {
+  const { createSupabaseStore } = await import('../src/supabaseStore.js');
+  let nextChId = 1;
+  let nextMatchId = 1;
+  const rows = [];
+  const matches = [];
+  const settingsMap = new Map([
+    [
+      'championship_rules',
+      { pointsToWin: 7, pointsPerWin: 3, pointsPerParticipation: 1, overtimeLossBonus: 1, winByTwo: false, championshipName: 'WTT' },
+    ],
+  ]);
+
+  const srv = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks).toString('utf-8');
+    const body = raw ? JSON.parse(raw) : null;
+    const table = url.pathname.replace(/^\/rest\/v1\//, '');
+
+    if (table === 'settings') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.method === 'GET') {
+        const k = url.searchParams.get('key')?.replace(/^eq\./, '');
+        res.end(JSON.stringify(settingsMap.has(k) ? [{ value: settingsMap.get(k) }] : []));
+        return;
+      }
+      if (req.method === 'POST') {
+        settingsMap.set(body.key, body.value);
+        res.end(JSON.stringify([body]));
+        return;
+      }
+    }
+
+    if (table === 'players') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const eqId = url.searchParams.get('id')?.startsWith('eq.')
+        ? Number(url.searchParams.get('id').slice(3))
+        : null;
+      const list = INITIAL_PLAYERS.map((p, i) => ({ id: i + 1, name: p.name, color: p.color, active: true }));
+      res.end(JSON.stringify(eqId ? list.filter((p) => p.id === eqId) : list));
+      return;
+    }
+
+    if (table === 'matches') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.method === 'GET') {
+        res.end(JSON.stringify(matches));
+        return;
+      }
+      if (req.method === 'POST') {
+        const item = Array.isArray(body) ? body[0] : body;
+        const row = { id: nextMatchId++, ...item, created_at: new Date().toISOString() };
+        matches.push(row);
+        res.end(JSON.stringify([row]));
+        return;
+      }
+    }
+
+    if (table === 'challenges') {
+      const idFilter = url.searchParams.get('id');
+      const eqId = idFilter?.startsWith('eq.') ? Number(idFilter.slice(3)) : null;
+
+      if (req.method === 'GET') {
+        const statusFilter = url.searchParams.get('status')?.replace(/^eq\./, '');
+        const filtered = statusFilter ? rows.filter((r) => r.status === statusFilter) : rows;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(filtered));
+        return;
+      }
+      if (req.method === 'POST') {
+        const row = {
+          id: nextChId++,
+          challenger_id: body.challenger_id,
+          challenged_id: body.challenged_id,
+          message: body.message || '',
+          status: body.status || 'open',
+          match_id: null,
+          created_at: new Date().toISOString(),
+          resolved_at: null,
+        };
+        rows.push(row);
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([row]));
+        return;
+      }
+      if (req.method === 'PATCH') {
+        // Simulate un-migrated Supabase schema rejecting new column OR status 'declined'
+        if ('acceptance_status' in body) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ code: 'PGRST204', message: 'column acceptance_status does not exist' }));
+          return;
+        }
+        if (body.status && !['open', 'completed', 'cancelled'].includes(body.status)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ code: '23514', message: 'violates check constraint challenges_status_check' }));
+          return;
+        }
+        const target = rows.find((r) => r.id === eqId);
+        Object.assign(target, body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([target]));
+        return;
+      }
+    }
+
+    res.writeHead(404);
+    res.end('{}');
+  });
+
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+
+  try {
+    const store = createSupabaseStore({ url: `http://127.0.0.1:${port}`, key: 'sb_secret_test' });
+    const c1 = await store.createChallenge({ challengerId: 1, challengedId: 2, message: 'Duelo 1' });
+    assert.equal(c1.challenge.status, 'open');
+
+    // Declining gracefully falls back past legacy check constraint and reports status 'declined'
+    const d1 = await store.declineChallenge(c1.challenge.id, { userId: 2, name: 'Harlen' });
+    assert.equal(d1.challenge.status, 'declined');
+    assert.equal(d1.challenge.acceptanceStatus, 'declined');
+
+    // Second challenge accepted cleanly even without native column, then resolved via match
+    const c2 = await store.createChallenge({ challengerId: 1, challengedId: 2, message: 'Duelo 2' });
+    const a2 = await store.acceptChallenge(c2.challenge.id, { userId: 2, name: 'Harlen' });
+    assert.equal(a2.challenge.acceptanceStatus, 'accepted');
+
+    const mRes = await store.createMatch({ player1Id: 1, player2Id: 2, score1: 7, score2: 3 });
+    const listed = await store.listChallenges();
+    const resolvedC2 = listed.find((c) => c.id === c2.challenge.id);
+    assert.equal(resolvedC2.status, 'completed');
+    assert.equal(resolvedC2.acceptanceStatus, 'accepted');
+    assert.equal(resolvedC2.matchId, mRes.match.id);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
   }
 });

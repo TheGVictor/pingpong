@@ -62,20 +62,25 @@ function mapDoublesMatchRow(row, attrMap = null) {
   };
 }
 
-function mapChallengeRow(row, attrMap = null) {
+function mapChallengeRow(row, attrMap = null, respMap = null) {
   if (!row) return null;
   const attr = attrMap?.[String(row.id)] || null;
+  const resp = respMap?.[String(row.id)] || null;
   return {
     id: Number(row.id),
     challengerId: Number(row.challenger_id),
     challengedId: Number(row.challenged_id),
     message: row.message || '',
-    status: row.status || 'open',
+    status: resp?.status || row.status || 'open',
+    acceptanceStatus: resp?.acceptanceStatus || row.acceptance_status || 'pending',
+    acceptedAt: resp?.acceptedAt || row.accepted_at || null,
     matchId: row.match_id ? Number(row.match_id) : null,
     createdAt: row.created_at,
-    resolvedAt: row.resolved_at || null,
+    resolvedAt: row.resolved_at || resp?.resolvedAt || null,
     createdByUserId: attr?.userId ?? null,
     createdByName: attr?.name || '',
+    respondedByUserId: resp?.respondedByUserId ?? null,
+    respondedByName: resp?.respondedByName || '',
   };
 }
 
@@ -1122,7 +1127,10 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function listChallenges() {
-    const betsMap = await readSettingsJson('challenge_bets', {});
+    const [betsMap, respMap] = await Promise.all([
+      readSettingsJson('challenge_bets', {}),
+      readSettingsJson('challenge_responses', {}),
+    ]);
     try {
       const [rows, attrMap] = await Promise.all([
         restRequest(
@@ -1131,27 +1139,35 @@ export function createSupabaseStore({ url, key }) {
         readSettingsJson('challenges_attribution', {}),
       ]);
       return (rows || []).map((r) => ({
-        ...mapChallengeRow(r, attrMap),
+        ...mapChallengeRow(r, attrMap, respMap),
         bets: betsMap?.[String(r.id)] || {},
       }));
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
       const list = await readSettingsJson('challenges_store', []);
-      return (Array.isArray(list) ? list : []).map((c) => ({
-        ...c,
-        bets: betsMap?.[String(c.id)] || c.bets || {},
-      }));
+      return (Array.isArray(list) ? list : []).map((c) => {
+        const resp = respMap?.[String(c.id)] || null;
+        return {
+          acceptanceStatus: 'pending',
+          acceptedAt: null,
+          ...c,
+          ...(resp || {}),
+          bets: betsMap?.[String(c.id)] || c.bets || {},
+        };
+      });
     }
   }
 
   async function resolveOpenChallengesForMatch(p1Id, p2Id, matchId) {
     const now = new Date().toISOString();
+    const respMap = await readSettingsJson('challenge_responses', {});
     try {
       const openRows = await restRequest(
         `/challenges?status=eq.open&or=(and(challenger_id.eq.${p1Id},challenged_id.eq.${p2Id}),and(challenger_id.eq.${p2Id},challenged_id.eq.${p1Id}))&select=id`,
       );
       if (Array.isArray(openRows) && openRows.length > 0) {
         for (const row of openRows) {
+          if (respMap?.[String(row.id)]?.acceptanceStatus !== 'accepted') continue;
           await restRequest(`/challenges?id=eq.${row.id}`, {
             method: 'PATCH',
             body: { status: 'completed', match_id: matchId, resolved_at: now },
@@ -1164,12 +1180,17 @@ export function createSupabaseStore({ url, key }) {
       if (!Array.isArray(list) || list.length === 0) return;
       let changed = false;
       for (const c of list) {
+        const isAccepted =
+          c.acceptanceStatus === 'accepted' ||
+          respMap?.[String(c.id)]?.acceptanceStatus === 'accepted';
         if (
           c.status === 'open' &&
+          isAccepted &&
           ((c.challengerId === p1Id && c.challengedId === p2Id) ||
             (c.challengerId === p2Id && c.challengedId === p1Id))
         ) {
           c.status = 'completed';
+          c.acceptanceStatus = 'accepted';
           c.matchId = matchId;
           c.resolvedAt = now;
           changed = true;
@@ -1240,17 +1261,121 @@ export function createSupabaseStore({ url, key }) {
         challengedId: p2.id,
         message: validation.message,
         status: 'open',
+        acceptanceStatus: 'pending',
+        acceptedAt: null,
         matchId: null,
         createdAt: new Date().toISOString(),
         resolvedAt: null,
         createdByUserId: addedBy?.userId ?? null,
         createdByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+        respondedByUserId: null,
+        respondedByName: '',
       };
       arr.unshift(item);
       await writeSettingsJson('challenges_store', arr);
       await touchRevision();
       return { challenge: item };
     }
+  }
+
+  async function acceptChallenge(id, respondedBy = null) {
+    const all = await listChallenges();
+    const current = all.find((c) => c.id === Number(id));
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    if (current.acceptanceStatus === 'accepted') {
+      return { error: 'Este desafio já foi aceito.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    const respMap = await readSettingsJson('challenge_responses', {});
+    const safeMap =
+      respMap && typeof respMap === 'object' && !Array.isArray(respMap) ? { ...respMap } : {};
+    const entry = {
+      acceptanceStatus: 'accepted',
+      acceptedAt: now,
+      respondedByUserId: respondedBy?.userId ?? null,
+      respondedByName: respondedBy?.name ? normalizeName(respondedBy.name) : '',
+    };
+    safeMap[String(current.id)] = entry;
+    await writeSettingsJson('challenge_responses', safeMap);
+
+    // Best-effort native column update when migration has been applied
+    await restRequest(`/challenges?id=eq.${current.id}`, {
+      method: 'PATCH',
+      body: { acceptance_status: 'accepted', accepted_at: now },
+    }).catch(async () => {
+      const list = await readSettingsJson('challenges_store', []);
+      if (Array.isArray(list)) {
+        const idx = list.findIndex((c) => Number(c.id) === current.id);
+        if (idx !== -1) {
+          Object.assign(list[idx], entry);
+          await writeSettingsJson('challenges_store', list);
+        }
+      }
+    });
+
+    await touchRevision();
+    return { challenge: { ...current, ...entry } };
+  }
+
+  async function declineChallenge(id, respondedBy = null) {
+    const all = await listChallenges();
+    const current = all.find((c) => c.id === Number(id));
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    if (current.acceptanceStatus === 'accepted') {
+      return {
+        error: 'Desafio já foi aceito — use Cancelar se a partida não for ocorrer.',
+        status: 400,
+      };
+    }
+    const now = new Date().toISOString();
+    const respMap = await readSettingsJson('challenge_responses', {});
+    const safeMap =
+      respMap && typeof respMap === 'object' && !Array.isArray(respMap) ? { ...respMap } : {};
+    const entry = {
+      status: 'declined',
+      acceptanceStatus: 'declined',
+      resolvedAt: now,
+      respondedByUserId: respondedBy?.userId ?? null,
+      respondedByName: respondedBy?.name ? normalizeName(respondedBy.name) : '',
+    };
+    safeMap[String(current.id)] = entry;
+    await writeSettingsJson('challenge_responses', safeMap);
+
+    try {
+      await restRequest(`/challenges?id=eq.${current.id}`, {
+        method: 'PATCH',
+        body: { status: 'declined', resolved_at: now },
+      });
+    } catch (error) {
+      if (isMissingRelationError(error)) {
+        const list = await readSettingsJson('challenges_store', []);
+        const arr = Array.isArray(list) ? list : [];
+        const idx = arr.findIndex((c) => Number(c.id) === current.id);
+        if (idx !== -1) {
+          Object.assign(arr[idx], entry);
+          await writeSettingsJson('challenges_store', arr);
+        }
+      } else {
+        // Fallback if Supabase check constraint only permits open/completed/cancelled
+        await restRequest(`/challenges?id=eq.${current.id}`, {
+          method: 'PATCH',
+          body: { status: 'cancelled', resolved_at: now },
+        }).catch(() => {});
+      }
+    }
+
+    await touchRevision();
+    return { challenge: { ...current, ...entry } };
   }
 
   async function cancelChallenge(id) {
@@ -1499,6 +1624,8 @@ export function createSupabaseStore({ url, key }) {
     getTeamNames,
     listChallenges,
     createChallenge,
+    acceptChallenge,
+    declineChallenge,
     cancelChallenge,
     betOnChallenge,
     importSnapshot,

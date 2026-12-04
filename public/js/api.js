@@ -195,6 +195,16 @@ export const api = {
       ? browserStore.createChallenge(payload)
       : requestJson('/api/challenges', { method: 'POST', body: JSON.stringify(payload) }),
 
+  acceptChallenge: (id) =>
+    useBrowserFallback
+      ? browserStore.acceptChallenge(id)
+      : requestJson(`/api/challenges/${id}/accept`, { method: 'POST', body: JSON.stringify({}) }),
+
+  declineChallenge: (id) =>
+    useBrowserFallback
+      ? browserStore.declineChallenge(id)
+      : requestJson(`/api/challenges/${id}/decline`, { method: 'POST', body: JSON.stringify({}) }),
+
   cancelChallenge: (id) =>
     useBrowserFallback
       ? browserStore.cancelChallenge(id)

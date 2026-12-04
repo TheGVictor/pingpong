@@ -11,8 +11,11 @@ export function renderProfilesView({
   onOpenNewPlayer,
   onOpenMatchModal,
   onOpenChallengeModal,
+  onAcceptChallenge,
+  onDeclineChallenge,
   onBetChallenge,
   onCancelChallenge,
+  onOpenChallengeInfo,
 }) {
   const { players, standings, matches } = state;
   const openChallenges = (state.challenges || []).filter((c) => c.status === 'open');
@@ -144,16 +147,27 @@ export function renderProfilesView({
               <span class="challenge-pulse-dot" aria-hidden="true"></span>
               <span>⚔️ Desafios Abertos (${openChallenges.length})</span>
             </div>
-            <button type="button" id="board-new-challenge-btn" class="btn btn-sm btn-accent">
-              + Desafiar
-            </button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button
+                type="button"
+                id="board-challenge-info-btn"
+                class="challenge-info-pill-btn"
+                title="Como funciona o desafio (+5 / -1 pt)"
+              >
+                ℹ️ Regras
+              </button>
+              <button type="button" id="board-new-challenge-btn" class="btn btn-sm btn-accent">
+                + Desafiar
+              </button>
+            </div>
           </div>
           <div class="challenges-list">
             ${openChallenges
               .map((c) => {
-                const isMine =
-                  linkedPlayerId &&
-                  (c.challengerId === linkedPlayerId || c.challengedId === linkedPlayerId);
+                const isAccepted = c.acceptanceStatus === 'accepted';
+                const isChallenger = Boolean(linkedPlayerId && c.challengerId === linkedPlayerId);
+                const isChallenged = Boolean(linkedPlayerId && c.challengedId === linkedPlayerId);
+                const isMine = isChallenger || isChallenged;
                 const c1 = {
                   name: c.challengerName,
                   color: c.challengerColor,
@@ -164,6 +178,78 @@ export function renderProfilesView({
                   color: c.challengedColor,
                   photoUrl: c.challengedPhotoUrl,
                 };
+                const statusBadgeHtml = isAccepted
+                  ? '<span class="challenge-status-pill is-accepted">🔥 Aceito • +5 / -1 pt</span>'
+                  : isChallenged
+                    ? '<span class="challenge-alert-pill">É com você!</span>'
+                    : `<span class="challenge-status-pill is-pending">⏳ Aguardando ${escapeHtml(getShortName(c.challengedName))}</span>`;
+
+                const actionsHtml = !isAccepted
+                  ? isChallenged
+                    ? `
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-win"
+                          data-accept-challenge="${c.id}"
+                        >
+                          ✅ Aceitar
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-danger-outline"
+                          data-decline-challenge="${c.id}"
+                        >
+                          ❌ Negar
+                        </button>
+                      `
+                    : `
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-secondary"
+                          data-bet-challenge="${c.id}"
+                        >
+                          🎯 Palpite
+                        </button>
+                        ${
+                          isChallenger || !linkedPlayerId
+                            ? `
+                              <button
+                                type="button"
+                                class="btn btn-sm btn-secondary"
+                                data-cancel-challenge="${c.id}"
+                                title="Cancelar desafio"
+                              >
+                                Cancelar
+                              </button>
+                            `
+                            : ''
+                        }
+                      `
+                  : `
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        data-bet-challenge="${c.id}"
+                      >
+                        🎯 Aposte no vencedor
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-primary"
+                        data-play-challenge="${c.id}"
+                      >
+                        Registrar Placar
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        data-cancel-challenge="${c.id}"
+                        title="Cancelar desafio"
+                      >
+                        Cancelar
+                      </button>
+                    `;
+
                 return `
                   <div class="challenge-card ${isMine ? 'is-mine' : ''}">
                     <div class="challenge-card-top">
@@ -185,12 +271,12 @@ export function renderProfilesView({
                             <span class="bets-num">${c.betsCount2 ?? 0}</span>
                           </span>
                         </div>
-                        ${
-                          isMine && c.challengedId === linkedPlayerId
-                            ? '<span class="challenge-alert-pill">É com você!</span>'
-                            : ''
-                        }
+                        ${statusBadgeHtml}
                       </div>
+                    </div>
+                    <div class="challenge-stakes-note">
+                      <span>⚔️ ${isAccepted ? 'Confronto confirmado' : 'Aguardando resposta'}</span>
+                      <span>Vitória <strong>+5 pts</strong> • Derrota <strong>-1 pt</strong></span>
                     </div>
                     ${
                       c.message
@@ -198,30 +284,9 @@ export function renderProfilesView({
                         : ''
                     }
                     <div class="challenge-card-footer">
-                      <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}</span>
+                      <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}${!isAccepted && !isChallenged ? ` • Só ${escapeHtml(getShortName(c.challengedName))} responde` : ''}</span>
                       <div class="challenge-actions">
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-secondary"
-                          data-bet-challenge="${c.id}"
-                        >
-                          🎯 Aposte no vencedor
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-primary"
-                          data-play-challenge="${c.id}"
-                        >
-                          Registrar Placar
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-secondary"
-                          data-cancel-challenge="${c.id}"
-                          title="Cancelar desafio"
-                        >
-                          Cancelar
-                        </button>
+                        ${actionsHtml}
                       </div>
                     </div>
                   </div>
@@ -261,6 +326,21 @@ export function renderProfilesView({
   });
   container.querySelector('#board-new-challenge-btn')?.addEventListener('click', () => {
     onOpenChallengeModal?.();
+  });
+  container.querySelector('#board-challenge-info-btn')?.addEventListener('click', () => {
+    onOpenChallengeInfo?.();
+  });
+
+  container.querySelectorAll('[data-accept-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onAcceptChallenge?.(Number(btn.dataset.acceptChallenge));
+    });
+  });
+
+  container.querySelectorAll('[data-decline-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onDeclineChallenge?.(Number(btn.dataset.declineChallenge));
+    });
   });
 
   container.querySelectorAll('[data-play-challenge]').forEach((btn) => {

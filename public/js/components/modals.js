@@ -250,15 +250,29 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     }
   };
 
+  const isActiveChallengePair = () => {
+    if (match) return Boolean(match.isChallenge);
+    return (state.challenges || []).some(
+      (c) =>
+        c.status === 'open' &&
+        c.acceptanceStatus === 'accepted' &&
+        ((c.challengerId === player1Id && c.challengedId === player2Id) ||
+          (c.challengerId === player2Id && c.challengedId === player1Id)),
+    );
+  };
+
   const syncStatusBanner = () => {
     const p1 = getPlayer(player1Id);
     const p2 = getPlayer(player2Id);
     const s1 = parseScore(score1Raw);
     const s2 = parseScore(score2Raw);
+    const isChallenge = isActiveChallengePair();
 
     if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
-      statusBanner.textContent = `Digite os pontos de cada jogador (partida até ${currentSettings.pointsToWin} pontos).`;
+      statusBanner.textContent = isChallenge
+        ? '⚔️ Desafio aceito! Vitória +5 pts • Derrota -1 pt — digite o placar.'
+        : `Digite os pontos de cada jogador (partida até ${currentSettings.pointsToWin} pontos).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -274,15 +288,18 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
     if (check.valid) {
       const winner = check.winnerId === p1.id ? p1 : p2;
-      const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(s1, s2, currentSettings);
-      const lossNote =
-        loserPoints > 0
+      const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(s1, s2, currentSettings, {
+        isChallenge,
+      });
+      const lossNote = isChallenge
+        ? ` • perdedor ${loserPoints} pt${Math.abs(loserPoints) > 1 ? 's' : ''}`
+        : loserPoints > 0
           ? isDeuce && loserPoints > (currentSettings.pointsPerParticipation ?? 1)
             ? ` • perdedor +${loserPoints} pts (jogo duro!)`
             : ` • perdedor +${loserPoints} pt${loserPoints > 1 ? 's' : ''}`
           : '';
       statusBanner.className = 'rule-status-banner is-ok';
-      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${winnerPoints} pts${lossNote})</span>`;
+      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> ${isChallenge ? 'venceu o desafio por' : 'venceu por'} <strong>${s1} × ${s2}</strong> (+${winnerPoints} pts${lossNote})</span>`;
       saveBtn.disabled = false;
       saveBtn.textContent = match ? `Salvar (${s1} × ${s2})` : `Salvar Placar • ${s1} × ${s2}`;
     } else if (
@@ -1112,19 +1129,25 @@ export function openPlayerHistoryModal({
             ? `Adicionado ${addedStamp}`
             : '';
 
+        const isChallengeMatch = Boolean(m.isChallenge);
         const { isDeuce, winnerPoints, loserPoints } = getMatchScoreAward(
           myScore,
           oppScore,
           state.settings,
+          { isChallenge: isChallengeMatch },
         );
         const { lossPoints } = getMatchPointBreakdown(state.settings);
-        const resultLabel = won
-          ? `Vitória (+${winnerPoints} pts)`
-          : loserPoints > 0
-            ? isDeuce && loserPoints > lossPoints
-              ? `Derrota • jogo duro (+${loserPoints} pts)`
-              : `Derrota (+${loserPoints} pt${loserPoints > 1 ? 's' : ''})`
-            : 'Derrota';
+        const resultLabel = isChallengeMatch
+          ? won
+            ? `⚔️ Vitória no Desafio (+${winnerPoints} pts)`
+            : `⚔️ Derrota no Desafio (${loserPoints} pt${Math.abs(loserPoints) > 1 ? 's' : ''})`
+          : won
+            ? `Vitória (+${winnerPoints} pts)`
+            : loserPoints > 0
+              ? isDeuce && loserPoints > lossPoints
+                ? `Derrota • jogo duro (+${loserPoints} pts)`
+                : `Derrota (+${loserPoints} pt${loserPoints > 1 ? 's' : ''})`
+              : 'Derrota';
 
         return `
           <div class="history-match-row">
@@ -1263,9 +1286,15 @@ export function openPlayerHistoryModal({
 }
 
 /**
- * Informational modal explaining the fair points system, examples, and tiebreakers.
+ * Informational modal explaining both the fair points system and X1 Challenge rules in separate tabs.
  */
-export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose }) {
+export function openScoringInfoModal({
+  modalRoot,
+  state,
+  initialTab = 'scoring',
+  onOpenSettings,
+  onClose,
+}) {
   const settings = state?.settings || {};
   const target = Number(settings.pointsToWin ?? 7);
   const deuceScore = target - 1;
@@ -1275,6 +1304,8 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
     winPoints,
     lossPoints,
     overtimeLossPoints,
+    challengeWinPoints,
+    challengeLossPoints,
   } = getMatchPointBreakdown(settings);
 
   const exActiveWins = 6;
@@ -1284,123 +1315,217 @@ export function openScoringInfoModal({ modalRoot, state, onOpenSettings, onClose
   const exShortPts = exShortWins * winPoints;
   const exLossOnlyPts = 10 * lossPoints;
   const hasOvertimeBonus = overtimeLossBonus > 0;
+  let activeTab = initialTab === 'challenge' ? 'challenge' : 'scoring';
 
-  const { close } = createModalHost(
-    modalRoot,
-    'Como Funciona a Pontuação',
-    `
-      <div class="${hasOvertimeBonus ? 'scoring-info-grid-3' : 'scoring-info-grid'}">
-        <div class="scoring-info-pill is-win">
-          <span class="scoring-info-pts tabular">+${winPoints} pt${winPoints === 1 ? '' : 's'}</span>
-          <strong class="scoring-info-title">Vitória</strong>
-          <span class="scoring-info-sub">
-            ${
-              lossPoints > 0
-                ? `${lossPoints} jogo + ${winBonus} bônus`
-                : 'Vitória na partida'
-            }
-          </span>
+  const renderScoringTab = () => `
+    <div class="${hasOvertimeBonus ? 'scoring-info-grid-3' : 'scoring-info-grid'}">
+      <div class="scoring-info-pill is-win">
+        <span class="scoring-info-pts tabular">+${winPoints} pt${winPoints === 1 ? '' : 's'}</span>
+        <strong class="scoring-info-title">Vitória</strong>
+        <span class="scoring-info-sub">
+          ${
+            lossPoints > 0
+              ? `${lossPoints} jogo + ${winBonus} bônus`
+              : 'Vitória na partida'
+          }
+        </span>
+      </div>
+
+      ${
+        hasOvertimeBonus
+          ? `
+            <div class="scoring-info-pill is-deuce">
+              <span class="scoring-info-pts tabular">+${overtimeLossPoints} pt${overtimeLossPoints === 1 ? '' : 's'}</span>
+              <strong class="scoring-info-title">Derrota ${deuceScore}×${deuceScore}+</strong>
+              <span class="scoring-info-sub">Jogo duro (subiu!)</span>
+            </div>
+          `
+          : ''
+      }
+
+      <div class="scoring-info-pill is-play">
+        <span class="scoring-info-pts tabular">+${lossPoints} pt${lossPoints === 1 ? '' : 's'}</span>
+        <strong class="scoring-info-title">${hasOvertimeBonus ? 'Derrota comum' : lossPoints > 0 ? 'Derrota (Jogou)' : 'Derrota'}</strong>
+        <span class="scoring-info-sub">
+          ${lossPoints > 0 ? 'Só por jogar' : 'Sem ponto'}
+        </span>
+      </div>
+    </div>
+
+    <div class="scoring-info-section">
+      <h3 class="card-title">Por que esse sistema é mais justo?</h3>
+      <p class="scoring-info-text">
+        Quem joga bastante e vence fica à frente de quem só jogou 3 partidas para proteger 100%. E se o jogo foi apertado até <strong>${deuceScore}×${deuceScore}</strong> (ex.: <strong>15×13</strong> ou <strong>8×6</strong>), o derrotado ganha <strong>+${overtimeLossPoints} pts</strong> em vez de +${lossPoints} pt — diferente de perder de ${target}×0!
+      </p>
+
+      <div class="scoring-example-list">
+        <div class="scoring-example-row is-top">
+          <div>
+            <strong>10 jogos • 6V - 4D</strong>
+            <span>60% de vitórias</span>
+          </div>
+          <span class="pts-pill tabular">${exActivePts} pts</span>
         </div>
-
+        <div class="scoring-example-row">
+          <div>
+            <strong>3 jogos • 3V - 0D</strong>
+            <span>100% de vitórias</span>
+          </div>
+          <span class="pts-pill tabular">${exShortPts} pts</span>
+        </div>
         ${
           hasOvertimeBonus
             ? `
-              <div class="scoring-info-pill is-deuce">
-                <span class="scoring-info-pts tabular">+${overtimeLossPoints} pt${overtimeLossPoints === 1 ? '' : 's'}</span>
-                <strong class="scoring-info-title">Derrota ${deuceScore}×${deuceScore}+</strong>
-                <span class="scoring-info-sub">Jogo duro (subiu!)</span>
+              <div class="scoring-example-row is-deuce-ex">
+                <div>
+                  <strong>Derrota apertada (ex.: 15×13 ou 8×6)</strong>
+                  <span>Chegou em ${deuceScore}×${deuceScore} e vendeu caro</span>
+                </div>
+                <span class="pts-pill tabular">+${overtimeLossPoints} pts</span>
               </div>
             `
             : ''
         }
-
-        <div class="scoring-info-pill is-play">
-          <span class="scoring-info-pts tabular">+${lossPoints} pt${lossPoints === 1 ? '' : 's'}</span>
-          <strong class="scoring-info-title">${hasOvertimeBonus ? 'Derrota comum' : lossPoints > 0 ? 'Derrota (Jogou)' : 'Derrota'}</strong>
-          <span class="scoring-info-sub">
-            ${lossPoints > 0 ? 'Só por jogar' : 'Sem ponto'}
-          </span>
-        </div>
-      </div>
-
-      <div class="scoring-info-section">
-        <h3 class="card-title">Por que esse sistema é mais justo?</h3>
-        <p class="scoring-info-text">
-          Quem joga bastante e vence fica à frente de quem só jogou 3 partidas para proteger 100%. E se o jogo foi apertado até <strong>${deuceScore}×${deuceScore}</strong> (ex.: <strong>15×13</strong> ou <strong>8×6</strong>), o derrotado ganha <strong>+${overtimeLossPoints} pts</strong> em vez de +${lossPoints} pt — diferente de perder de ${target}×0!
-        </p>
-
-        <div class="scoring-example-list">
-          <div class="scoring-example-row is-top">
-            <div>
-              <strong>10 jogos • 6V - 4D</strong>
-              <span>60% de vitórias</span>
-            </div>
-            <span class="pts-pill tabular">${exActivePts} pts</span>
-          </div>
-          <div class="scoring-example-row">
-            <div>
-              <strong>3 jogos • 3V - 0D</strong>
-              <span>100% de vitórias</span>
-            </div>
-            <span class="pts-pill tabular">${exShortPts} pts</span>
-          </div>
-          ${
-            hasOvertimeBonus
-              ? `
-                <div class="scoring-example-row is-deuce-ex">
-                  <div>
-                    <strong>Derrota apertada (ex.: 15×13 ou 8×6)</strong>
-                    <span>Chegou em ${deuceScore}×${deuceScore} e vendeu caro</span>
-                  </div>
-                  <span class="pts-pill tabular">+${overtimeLossPoints} pts</span>
-                </div>
-              `
-              : ''
-          }
-          ${
-            lossPoints > 0
-              ? `
-                <div class="scoring-example-row is-muted">
-                  <div>
-                    <strong>Derrota comum (ex.: ${target}×0) / 0V - 10D</strong>
-                    <span>+${lossPoints} pt por jogo (10D = ${exLossOnlyPts} pts)</span>
-                  </div>
-                  <span class="pts-pill tabular">+${lossPoints} pt</span>
-                </div>
-              `
-              : ''
-          }
-        </div>
-      </div>
-
-      <div class="scoring-info-section">
-        <h3 class="card-title">Critérios de Desempate e Regras</h3>
-        <ol class="scoring-rules-list">
-          <li><strong>1º Pontos (PTS)</strong> — vale tanto no <strong>Individual (X1)</strong> quanto no <strong>Modo Dupla</strong>.</li>
-          <li><strong>2º Mais Vitórias (V)</strong> — em empate de pontos, quem venceu mais fica na frente.</li>
-          <li><strong>3º Confronto Direto</strong> — resultado entre os empatados (no X1).</li>
-          <li><strong>4º Saldo de Pontos (SP)</strong> e depois <strong>Pontos Pró</strong>.</li>
-          <li><strong>Regra da mesa:</strong> 1 set até <strong>${escapeHtml(target)} pontos</strong> (${settings.winByTwo ? 'vai a 2 no empate' : 'placar direto'}).</li>
-        </ol>
-      </div>
-
-      <div class="modal-actions">
         ${
-          onOpenSettings
-            ? '<button type="button" id="scoring-info-settings-btn" class="btn btn-secondary">Ajustar Regras</button>'
+          lossPoints > 0
+            ? `
+              <div class="scoring-example-row is-muted">
+                <div>
+                  <strong>Derrota comum (ex.: ${target}×0) / 0V - 10D</strong>
+                  <span>+${lossPoints} pt por jogo (10D = ${exLossOnlyPts} pts)</span>
+                </div>
+                <span class="pts-pill tabular">+${lossPoints} pt</span>
+              </div>
+            `
             : ''
         }
-        <button type="button" id="scoring-info-close-btn" class="btn btn-primary">Entendi</button>
       </div>
-    `,
-    { onClose },
-  );
+    </div>
 
-  modalRoot.querySelector('#scoring-info-close-btn')?.addEventListener('click', close);
-  modalRoot.querySelector('#scoring-info-settings-btn')?.addEventListener('click', () => {
-    close();
-    onOpenSettings?.();
-  });
+    <div class="scoring-info-section">
+      <h3 class="card-title">Critérios de Desempate e Regras</h3>
+      <ol class="scoring-rules-list">
+        <li><strong>1º Pontos (PTS)</strong> — vale tanto no <strong>Individual (X1)</strong> quanto no <strong>Modo Dupla</strong>.</li>
+        <li><strong>2º Mais Vitórias (V)</strong> — em empate de pontos, quem venceu mais fica na frente.</li>
+        <li><strong>3º Confronto Direto</strong> — resultado entre os empatados (no X1).</li>
+        <li><strong>4º Saldo de Pontos (SP)</strong> e depois <strong>Pontos Pró</strong>.</li>
+        <li><strong>Regra da mesa:</strong> 1 set até <strong>${escapeHtml(target)} pontos</strong> (${settings.winByTwo ? 'vai a 2 no empate' : 'placar direto'}). No <strong>Desafio X1</strong> vale regra especial (veja a aba <strong>⚔️ Desafio</strong>).</li>
+      </ol>
+    </div>
+  `;
+
+  const renderChallengeTab = () => `
+    <div class="scoring-info-grid">
+      <div class="scoring-info-pill is-win">
+        <span class="scoring-info-pts tabular">+${challengeWinPoints} pts</span>
+        <strong class="scoring-info-title">Se ganhar</strong>
+        <span class="scoring-info-sub">Vitória no desafio aceito</span>
+      </div>
+
+      <div class="scoring-info-pill is-loss">
+        <span class="scoring-info-pts tabular">${challengeLossPoints} pt</span>
+        <strong class="scoring-info-title">Se perder</strong>
+        <span class="scoring-info-sub">Perde 1 ponto na tabela</span>
+      </div>
+    </div>
+
+    <div class="scoring-info-section">
+      <h3 class="card-title">Desafiante vs Desafiado</h3>
+      <p class="scoring-info-text">
+        No modo <strong>Desafio (X1)</strong> a disputa vale mais — e o risco também é real! Antes de ir para a mesa, o jogador desafiado decide se topa o confronto.
+      </p>
+
+      <ol class="scoring-rules-list">
+        <li><strong>Desafiante lança o desafio:</strong> escolhe o <strong>Desafiado</strong> e envia o desafio (com recado ou aposta opcional).</li>
+        <li><strong>Aceitar ou negar:</strong> somente o <strong>Desafiado</strong> pode <strong>Aceitar</strong> ou <strong>Negar</strong> o desafio. Se negar, nada muda na tabela.</li>
+        <li><strong>Valendo +${challengeWinPoints} / ${challengeLossPoints} pt:</strong> depois de aceito, quem ganhar a partida leva <strong>+${challengeWinPoints} pts</strong> e quem perder sofre <strong>${challengeLossPoints} pt</strong> na classificação (mesmo se subir no ${deuceScore}×${deuceScore}+).</li>
+        <li><strong>Palpites da galera:</strong> enquanto o desafio estiver aberto, todo mundo pode votar em quem acha que vai levar a melhor!</li>
+      </ol>
+
+      <div class="scoring-example-list">
+        <div class="scoring-example-row is-top">
+          <div>
+            <strong>Vitória no desafio aceito</strong>
+            <span>Recompensa maior que o jogo comum (+${winPoints} pts)</span>
+          </div>
+          <span class="pts-pill tabular">+${challengeWinPoints} pts</span>
+        </div>
+        <div class="scoring-example-row is-loss-ex">
+          <div>
+            <strong>Derrota no desafio aceito</strong>
+            <span>Desconta 1 ponto direto da sua pontuação</span>
+          </div>
+          <span class="pts-pill tabular">${challengeLossPoints} pt</span>
+        </div>
+        <div class="scoring-example-row is-muted">
+          <div>
+            <strong>Desafio negado ou cancelado</strong>
+            <span>Sem jogo, sem bônus e sem desconto</span>
+          </div>
+          <span class="pts-pill tabular">0 pt</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const renderBody = () => `
+    <div class="segmented" role="tablist" aria-label="Tópicos de ajuda">
+      <button
+        type="button"
+        class="segmented-btn ${activeTab === 'scoring' ? 'is-active' : ''}"
+        data-info-tab="scoring"
+        role="tab"
+        aria-selected="${activeTab === 'scoring'}"
+      >
+        📊 Pontuação
+      </button>
+      <button
+        type="button"
+        class="segmented-btn ${activeTab === 'challenge' ? 'is-active' : ''}"
+        data-info-tab="challenge"
+        role="tab"
+        aria-selected="${activeTab === 'challenge'}"
+      >
+        ⚔️ Desafio
+      </button>
+    </div>
+
+    ${activeTab === 'challenge' ? renderChallengeTab() : renderScoringTab()}
+
+    <div class="${onOpenSettings ? 'modal-actions' : 'modal-actions-single'}">
+      ${
+        onOpenSettings
+          ? '<button type="button" id="scoring-info-settings-btn" class="btn btn-secondary">Ajustar Regras</button>'
+          : ''
+      }
+      <button type="button" id="scoring-info-close-btn" class="btn btn-primary">Entendi</button>
+    </div>
+  `;
+
+  const { close } = createModalHost(modalRoot, 'Como Funciona', renderBody(), { onClose });
+
+  const wireEvents = () => {
+    modalRoot.querySelectorAll('[data-info-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.infoTab === 'challenge' ? 'challenge' : 'scoring';
+        if (nextTab === activeTab) return;
+        activeTab = nextTab;
+        const bodyEl = modalRoot.querySelector('.modal-body');
+        if (bodyEl) {
+          bodyEl.innerHTML = renderBody();
+          wireEvents();
+        }
+      });
+    });
+
+    modalRoot.querySelector('#scoring-info-close-btn')?.addEventListener('click', close);
+    modalRoot.querySelector('#scoring-info-settings-btn')?.addEventListener('click', () => {
+      close();
+      onOpenSettings?.();
+    });
+  };
+
+  wireEvents();
 }
 
 export function openStandingsModal({

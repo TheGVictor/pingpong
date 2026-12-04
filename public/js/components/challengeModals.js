@@ -50,8 +50,12 @@ export function openChallengeModal({
     `
       <form id="challenge-form" style="display:flex;flex-direction:column;gap:14px;">
         <p style="margin:0;font-size:0.84rem;color:var(--text-secondary);">
-          O desafio fica visível para todo mundo na tela principal com alerta até a partida acontecer!
+          O desafiado decide se aceita ou nega o desafio. Se aceitar, o confronto vale pontuação especial!
         </p>
+        <div class="challenge-stakes-note">
+          <span>Desafiante vs Desafiado</span>
+          <span>Vitória <strong>+5 pts</strong> • Derrota <strong>-1 pt</strong></span>
+        </div>
 
         <div class="duel-slots">
           <button type="button" id="ch-slot-1" class="duel-slot">

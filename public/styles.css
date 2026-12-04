@@ -299,6 +299,15 @@ button {
   color: var(--loss);
 }
 
+.btn-win {
+  background: var(--win);
+  color: #ffffff;
+}
+
+.btn-win:hover {
+  background: #047857;
+}
+
 .icon-btn {
   width: 44px;
   height: 44px;
@@ -2578,6 +2587,56 @@ body.modal-open {
   border-radius: 999px;
 }
 
+.challenge-status-pill {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.challenge-status-pill.is-pending {
+  background: var(--gold-bg);
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.challenge-status-pill.is-accepted {
+  background: var(--win-soft);
+  border-color: #a7f3d0;
+  color: var(--win);
+}
+
+.challenge-stakes-note {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 5px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.challenge-info-pill-btn {
+  border: 1px solid #fdba74;
+  background: #ffffff;
+  color: #9a3412;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  min-height: 28px;
+}
+
+.challenge-info-pill-btn:hover {
+  background: #ffedd5;
+}
+
 .challenge-msg {
   font-size: 0.82rem;
   color: var(--text-secondary);
@@ -3520,6 +3579,12 @@ body.modal-open {
   color: var(--primary);
 }
 
+.scoring-info-pill.is-loss {
+  background: var(--loss-soft);
+  border-color: #fecaca;
+  color: var(--loss);
+}
+
 .scoring-info-pts {
   font-size: 1.45rem;
   font-weight: 900;
@@ -3588,6 +3653,11 @@ body.modal-open {
 .scoring-example-row.is-deuce-ex {
   background: var(--gold-bg);
   border-color: #fcd34d;
+}
+
+.scoring-example-row.is-loss-ex {
+  background: var(--loss-soft);
+  border-color: #fecaca;
 }
 
 .scoring-example-row.is-muted {

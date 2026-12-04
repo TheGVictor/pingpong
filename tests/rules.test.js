@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CHALLENGE_LOSS_POINTS,
+  CHALLENGE_WIN_POINTS,
   DEFAULT_SETTINGS,
+  buildChampionshipSnapshot,
   computeDoublesStandings,
   computeDoublesTeams,
   computeHeadToHead,
@@ -13,6 +16,7 @@ import {
   validateSettings,
 } from '../src/rules.js';
 import {
+  buildChampionshipSnapshot as clientBuildChampionshipSnapshot,
   computeHeadToHeadComparison as clientComputeHeadToHeadComparison,
   computeStandings as clientComputeStandings,
 } from '../public/js/domain.js';
@@ -508,4 +512,239 @@ test('deuce/overtime loss (6x6+ such as 15x13, 8x6, or 7x6) awards 2 pts while 7
   assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: 1 }).valid, true);
   assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: 3 }).valid, false);
   assert.equal(validateSettings({ pointsPerWin: 3, overtimeLossBonus: -1 }).valid, false);
+});
+
+test('accepted X1 challenges award +5 pts to winner and -1 pt to loser across server and client rules', () => {
+  assert.equal(CHALLENGE_WIN_POINTS, 5);
+  assert.equal(CHALLENGE_LOSS_POINTS, -1);
+
+  assert.deepEqual(
+    getMatchScoreAward(8, 6, { ...DEFAULT_SETTINGS, winByTwo: true }, { isChallenge: true }),
+    {
+      isDeuce: false,
+      isChallenge: true,
+      winnerPoints: 5,
+      loserPoints: -1,
+    },
+  );
+
+  const players = [
+    { id: 1, name: 'Desafiante', color: '#0f4c81', active: true },
+    { id: 2, name: 'Desafiado', color: '#e65100', active: true },
+    { id: 3, name: 'Neutro', color: '#00796b', active: true },
+  ];
+  const matches = [
+    // Match 1 resolves an accepted challenge (1 wins -> +5, 2 loses -> -1)
+    { id: 10, player1Id: 1, player2Id: 2, score1: 7, score2: 5, playedAt: '2026-12-04T13:00:00Z' },
+    // Match 2 had a declined challenge -> normal +4 / +1
+    { id: 11, player1Id: 1, player2Id: 3, score1: 7, score2: 2, playedAt: '2026-12-04T13:10:00Z' },
+  ];
+  const challenges = [
+    {
+      id: 1,
+      challengerId: 1,
+      challengedId: 2,
+      status: 'completed',
+      acceptanceStatus: 'accepted',
+      matchId: 10,
+      createdAt: '2026-12-04T12:55:00Z',
+    },
+    {
+      id: 2,
+      challengerId: 1,
+      challengedId: 3,
+      status: 'declined',
+      acceptanceStatus: 'declined',
+      matchId: null,
+      createdAt: '2026-12-04T13:05:00Z',
+    },
+  ];
+
+  const srvSnap = buildChampionshipSnapshot({
+    settings: DEFAULT_SETTINGS,
+    players,
+    matches,
+    challenges,
+  });
+  const cliSnap = clientBuildChampionshipSnapshot({
+    settings: DEFAULT_SETTINGS,
+    players,
+    matches,
+    challenges,
+  });
+
+  for (const snap of [srvSnap, cliSnap]) {
+    const map = new Map(snap.standings.map((r) => [r.playerId, r]));
+    assert.equal(map.get(1).championshipPoints, 9); // +5 + 4
+    assert.equal(map.get(2).championshipPoints, -1); // -1
+    assert.equal(map.get(3).championshipPoints, 1); // +1
+    assert.equal(snap.matches.find((m) => m.id === 10).isChallenge, true);
+    assert.equal(snap.matches.find((m) => m.id === 11).isChallenge, false);
+  }
+});
+
+test('info modal tabs, challenge cards, and profile modal UI render and switch without Editar / Foto', async () => {
+  function makeStubEl() {
+    const listeners = new Map();
+    const classSet = new Set();
+    const el = {
+      id: '',
+      innerHTML: '',
+      hidden: true,
+      style: {},
+      dataset: {},
+      classList: {
+        contains: (c) => classSet.has(c),
+        add: (c) => classSet.add(c),
+        remove: (c) => classSet.delete(c),
+      },
+      addEventListener: (evt, fn) => {
+        if (!listeners.has(evt)) listeners.set(evt, []);
+        listeners.get(evt).push(fn);
+      },
+      removeEventListener: () => {},
+      querySelector: () => el,
+      querySelectorAll: () => [],
+      trigger: (evt) => (listeners.get(evt) || []).forEach((fn) => fn({ target: el, stopPropagation() {} })),
+    };
+    return el;
+  }
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.window = { scrollY: 0, scrollTo: () => {} };
+  globalThis.document = {
+    body: { classList: { contains: () => false, add: () => {}, remove: () => {} }, style: {} },
+    documentElement: { classList: { add: () => {}, remove: () => {} } },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  try {
+    const { openPlayerHistoryModal, openScoringInfoModal } = await import(
+      '../public/js/components/modals.js'
+    );
+    const { renderProfilesView } = await import('../public/js/components/profilesView.js');
+
+    // Track clickable elements inside a modal container by regex scanning innerHTML
+    const makeContainer = () => {
+      const clickRegistry = new Map();
+      const bodyProxy = {
+        get innerHTML() {
+          return box.innerHTML;
+        },
+        set innerHTML(v) {
+          box.innerHTML = v;
+        },
+      };
+      const box = {
+        id: 'modal-root',
+        innerHTML: '',
+        hidden: true,
+        style: {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        querySelector: (sel) => {
+          if (sel === '.modal-body') return bodyProxy;
+          if (sel === '#history-opp-filter') return null;
+          return {
+            innerHTML: '',
+            textContent: '',
+            hidden: false,
+            style: {},
+            querySelectorAll: () => [],
+            addEventListener: (ev, fn) => {
+              if (ev === 'click') clickRegistry.set(sel, fn);
+            },
+          };
+        },
+        querySelectorAll: (sel) => {
+          if (sel === '[data-info-tab]') {
+            return ['scoring', 'challenge'].map((tab) => ({
+              dataset: { infoTab: tab },
+              addEventListener: (ev, fn) => {
+                if (ev === 'click') clickRegistry.set(`[data-info-tab="${tab}"]`, fn);
+              },
+            }));
+          }
+          return [];
+        },
+        clickSelector: (sel) => clickRegistry.get(sel)?.(),
+      };
+      return box;
+    };
+
+    const sampleSnap = buildChampionshipSnapshot({
+      settings: DEFAULT_SETTINGS,
+      players: [
+        { id: 1, name: 'Gabriel Sancinetti', color: '#0f4c81', active: true },
+        { id: 2, name: 'Harlen Mendes', color: '#e65100', active: true },
+      ],
+      matches: [
+        { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 3, playedAt: '2026-12-04T14:00:00Z' },
+      ],
+      challenges: [
+        {
+          id: 9,
+          challengerId: 1,
+          challengedId: 2,
+          status: 'open',
+          acceptanceStatus: 'pending',
+          createdAt: '2026-12-04T14:05:00Z',
+        },
+      ],
+    });
+
+    // 1. Info modal starts on Pontuação and switches to Desafio tab
+    const infoRoot = makeContainer();
+    openScoringInfoModal({ modalRoot: infoRoot, state: sampleSnap });
+    assert.match(infoRoot.innerHTML, /data-info-tab="scoring"/);
+    assert.match(infoRoot.innerHTML, /data-info-tab="challenge"/);
+    assert.match(infoRoot.innerHTML, /Por que esse sistema é mais justo\?/);
+
+    infoRoot.clickSelector('[data-info-tab="challenge"]');
+    assert.match(infoRoot.innerHTML, /Desafiante vs Desafiado/);
+    assert.match(infoRoot.innerHTML, /\+5 pts/);
+    assert.match(infoRoot.innerHTML, /-1 pt/);
+    assert.match(infoRoot.innerHTML, /Aceitar ou negar/);
+
+    // 2. Profile modal no longer contains "Editar / Foto"
+    const profRoot = makeContainer();
+    openPlayerHistoryModal({
+      modalRoot: profRoot,
+      playerId: 1,
+      state: sampleSnap,
+      onPlayWithPlayer: () => {},
+      onChallengePlayer: () => {},
+      onEditMatch: () => {},
+      onDeleteMatch: () => {},
+    });
+    assert.doesNotMatch(profRoot.innerHTML, /Editar \/ Foto/);
+    assert.doesNotMatch(profRoot.innerHTML, /profile-edit-btn/);
+
+    // 3. Challenge board shows Aceitar / Negar ONLY for challenged player (id 2), wait label for challenger (id 1)
+    const homeChallenged = makeStubEl();
+    renderProfilesView({
+      container: homeChallenged,
+      state: sampleSnap,
+      currentUser: { id: 2, name: 'Harlen Mendes', linkedPlayerId: 2 },
+    });
+    assert.match(homeChallenged.innerHTML, /data-accept-challenge="9"/);
+    assert.match(homeChallenged.innerHTML, /data-decline-challenge="9"/);
+
+    const homeChallenger = makeStubEl();
+    renderProfilesView({
+      container: homeChallenger,
+      state: sampleSnap,
+      currentUser: { id: 1, name: 'Gabriel Sancinetti', linkedPlayerId: 1 },
+    });
+    assert.doesNotMatch(homeChallenger.innerHTML, /data-accept-challenge="9"/);
+    assert.match(homeChallenger.innerHTML, /Aguardando resposta/);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
 });

@@ -173,7 +173,7 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     assert.equal(patchRes.status, 200);
     assert.equal(patchRes.body.doublesMatch.score2, 5);
 
-    // Create X1 challenge
+    // Create X1 challenge (player 1 challenges player 2)
     const chRes = await apiFetch(ctx.baseUrl, '/api/challenges', {
       method: 'POST',
       headers,
@@ -185,6 +185,7 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     });
     assert.equal(chRes.status, 201);
     assert.equal(chRes.body.challenge.status, 'open');
+    assert.equal(chRes.body.challenge.acceptanceStatus, 'pending');
 
     // Bet on challenge winner and verify vote tally
     const betRes = await apiFetch(
@@ -203,6 +204,35 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     assert.equal(betChallenge.betsCount1, 0);
     assert.equal(betChallenge.betsCount2, 1);
 
+    // Challenger (player 1) cannot accept or decline their own challenge
+    const selfAccept = await apiFetch(
+      ctx.baseUrl,
+      `/api/challenges/${chRes.body.challenge.id}/accept`,
+      { method: 'POST', headers, body: JSON.stringify({}) },
+    );
+    assert.equal(selfAccept.status, 403);
+
+    // Playing before acceptance awards regular points (+4 / +1) and leaves challenge pending
+    const casualMatch = await apiFetch(ctx.baseUrl, '/api/matches', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ player1Id: 1, player2Id: 2, score1: 7, score2: 4 }),
+    });
+    assert.equal(casualMatch.status, 201);
+    const stillPending = casualMatch.body.state.challenges.find(
+      (c) => c.id === chRes.body.challenge.id,
+    );
+    assert.equal(stillPending.status, 'open');
+    assert.equal(stillPending.acceptanceStatus, 'pending');
+    assert.equal(
+      casualMatch.body.state.standings.find((s) => s.playerId === 1).championshipPoints,
+      4,
+    );
+    assert.equal(
+      casualMatch.body.state.standings.find((s) => s.playerId === 2).championshipPoints,
+      1,
+    );
+
     // Duplicate open challenge returns 409
     const dupCh = await apiFetch(ctx.baseUrl, '/api/challenges', {
       method: 'POST',
@@ -211,18 +241,65 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     });
     assert.equal(dupCh.status, 409);
 
-    // Creating X1 match between challenger & challenged auto-completes the challenge
+    // Log in as challenged player (Harlen Mendes, playerId 2) to respond
+    const harlenAuth = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Harlen Mendes', email: 'harlen@test.local' }),
+    });
+    assert.equal(harlenAuth.status, 201);
+    const harlenHeaders = { Authorization: `Bearer ${harlenAuth.body.token}` };
+
+    // Decline first challenge -> status 'declined', zero points impact, unblocks new challenge
+    const declineRes = await apiFetch(
+      ctx.baseUrl,
+      `/api/challenges/${chRes.body.challenge.id}/decline`,
+      { method: 'POST', headers: harlenHeaders, body: JSON.stringify({}) },
+    );
+    assert.equal(declineRes.status, 200);
+    assert.equal(declineRes.body.challenge.status, 'declined');
+    assert.equal(declineRes.body.challenge.acceptanceStatus, 'declined');
+    assert.equal(
+      declineRes.body.state.standings.find((s) => s.playerId === 1).championshipPoints,
+      4,
+    );
+    assert.equal(
+      declineRes.body.state.standings.find((s) => s.playerId === 2).championshipPoints,
+      1,
+    );
+
+    // Launch a new challenge 1 -> 2, Harlen accepts, and X1 match awards +5 pts / -1 pt
+    const ch2Res = await apiFetch(ctx.baseUrl, '/api/challenges', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ challengerId: 1, challengedId: 2, message: 'Agora vai!' }),
+    });
+    assert.equal(ch2Res.status, 201);
+
+    const accRes = await apiFetch(
+      ctx.baseUrl,
+      `/api/challenges/${ch2Res.body.challenge.id}/accept`,
+      { method: 'POST', headers: harlenHeaders, body: JSON.stringify({}) },
+    );
+    assert.equal(accRes.status, 200);
+    assert.equal(accRes.body.challenge.status, 'open');
+    assert.equal(accRes.body.challenge.acceptanceStatus, 'accepted');
+
     const mRes = await apiFetch(ctx.baseUrl, '/api/matches', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ player1Id: 1, player2Id: 2, score1: 7, score2: 4 }),
+      body: JSON.stringify({ player1Id: 1, player2Id: 2, score1: 7, score2: 3 }),
     });
     assert.equal(mRes.status, 201);
     const updatedChallenge = mRes.body.state.challenges.find(
-      (c) => c.id === chRes.body.challenge.id,
+      (c) => c.id === ch2Res.body.challenge.id,
     );
     assert.equal(updatedChallenge.status, 'completed');
     assert.equal(updatedChallenge.matchId, mRes.body.match.id);
+    const chMatch = mRes.body.state.matches.find((m) => m.id === mRes.body.match.id);
+    assert.equal(chMatch.isChallenge, true);
+    // P1 had 4 pts + 5 pts = 9 pts; P2 had 1 pt - 1 pt = 0 pts
+    assert.equal(mRes.body.state.standings.find((s) => s.playerId === 1).championshipPoints, 9);
+    assert.equal(mRes.body.state.standings.find((s) => s.playerId === 2).championshipPoints, 0);
 
     // Delete doubles match
     const delDRes = await apiFetch(

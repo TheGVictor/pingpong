@@ -873,6 +873,57 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       return true;
     }
 
+    if (
+      pathname.startsWith('/api/challenges/') &&
+      (pathname.endsWith('/accept') || pathname.endsWith('/decline')) &&
+      method === 'POST'
+    ) {
+      const action = pathname.endsWith('/accept') ? 'accept' : 'decline';
+      const idPart = pathname.slice('/api/challenges/'.length, -`/${action}`.length);
+      const id = parsePositiveId(idPart);
+      if (!id) {
+        sendJson(res, 400, { error: 'ID de desafio inválido.' });
+        return true;
+      }
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      const currentChallenge =
+        typeof db.getChallengeById === 'function'
+          ? await db.getChallengeById(id)
+          : (await db.listChallenges()).find((c) => c.id === id);
+      if (!currentChallenge) {
+        sendJson(res, 404, { error: 'Desafio não encontrado.' });
+        return true;
+      }
+      if (Number(authUser.linkedPlayerId) !== Number(currentChallenge.challengedId)) {
+        const challenged = await db.getPlayerById(currentChallenge.challengedId);
+        sendJson(res, 403, {
+          error: challenged
+            ? `Somente ${challenged.name} (desafiado) pode aceitar ou negar este desafio. Vincule seu perfil em 👤 se for você.`
+            : 'Somente o jogador desafiado pode aceitar ou negar este desafio.',
+        });
+        return true;
+      }
+      const responder = { userId: authUser.id, name: authUser.name };
+      const result =
+        action === 'accept'
+          ? await db.acceptChallenge(id, responder)
+          : await db.declineChallenge(id, responder);
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        200,
+        { challenge: result.challenge },
+        db,
+        options,
+        action === 'accept' ? 'challenge:accepted' : 'challenge:declined',
+      );
+      return true;
+    }
+
     if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/cancel') && method === 'POST') {
       const idPart = pathname.slice('/api/challenges/'.length, -'/cancel'.length);
       const id = parsePositiveId(idPart);

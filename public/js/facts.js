@@ -456,26 +456,47 @@ export function generateChampionshipFacts(state) {
   const activePlayers = players.filter((p) => p.active);
   const playersById = new Map(players.map((p) => [p.id, p]));
   const friendlyNames = buildFriendlyNamesMap(players);
-  const openChallenges = (Array.isArray(state?.challenges) ? state.challenges : []).filter(
-    (c) => c.status === 'open',
-  );
+  const allChallenges = Array.isArray(state?.challenges) ? state.challenges : [];
+  const openChallenges = allChallenges.filter((c) => c.status === 'open');
+  const declinedChallenges = allChallenges.filter((c) => c.status === 'declined');
 
   const challengeFacts = openChallenges.slice(0, 3).map((ch, idx) => {
     const c1 = friendlyNames.get(ch.challengerId) || getShortName(ch.challengerName);
     const c2 = friendlyNames.get(ch.challengedId) || getShortName(ch.challengedName);
+    const isAccepted = ch.acceptanceStatus === 'accepted';
     return {
-      id: `challenge-open-${ch.id}`,
-      category: 'DESAFIO LANÇADO',
-      emoji: '⚔️',
+      id: `challenge-open-${ch.id}-${isAccepted ? 'acc' : 'pend'}`,
+      category: isAccepted ? 'DESAFIO ACEITO' : 'DESAFIO LANÇADO',
+      emoji: isAccepted ? '🔥' : '⚔️',
       tone: 'rivalry',
-      headline: `${c1} × ${c2}`,
-      text: ch.message
-        ? `${c1} desafiou ${c2}: "${ch.message}"`
-        : `${c1} desafiou ${c2} para um X1! Todo mundo de olho.`,
+      headline: isAccepted ? `${c1} × ${c2} (+5 / -1 pt)` : `${c1} × ${c2}`,
+      text: isAccepted
+        ? ch.message
+          ? `Confronto confirmado! ${c1} × ${c2} valendo +5 pts / -1 pt: "${ch.message}"`
+          : `Confronto confirmado! ${c1} × ${c2} vai valer +5 pts na vitória e -1 pt na derrota.`
+        : ch.message
+          ? `${c1} desafiou ${c2} (aguardando aceitar): "${ch.message}"`
+          : `${c1} desafiou ${c2} para um X1 valendo +5 / -1 pt! Será que ${c2} aceita?`,
       focusPlayerId: ch.challengedId,
-      priority: 105 - idx,
+      priority: (isAccepted ? 108 : 105) - idx,
     };
   });
+
+  if (declinedChallenges[0]) {
+    const ch = declinedChallenges[0];
+    const c1 = friendlyNames.get(ch.challengerId) || getShortName(ch.challengerName);
+    const c2 = friendlyNames.get(ch.challengedId) || getShortName(ch.challengedName);
+    challengeFacts.push({
+      id: `challenge-declined-${ch.id}`,
+      category: 'DESAFIO NEGADO',
+      emoji: '🙅',
+      tone: 'roast',
+      headline: `${c2} recusou ${c1}`,
+      text: `${c2} negou o desafio de ${c1} (+5 / -1 pt). Estratégia ou correu da raquete?`,
+      focusPlayerId: ch.challengedId,
+      priority: 84,
+    });
+  }
 
   if (matches.length === 0) {
     const target = settings.pointsToWin || 7;

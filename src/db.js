@@ -74,11 +74,15 @@ function mapChallengeRow(row) {
     challengedId: row.challenged_id,
     message: row.message || '',
     status: row.status || 'open',
+    acceptanceStatus: row.acceptance_status || 'pending',
+    acceptedAt: row.accepted_at || null,
     matchId: row.match_id ?? null,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at || null,
     createdByUserId: row.created_by_user_id ?? null,
     createdByName: row.created_by_name || '',
+    respondedByUserId: row.responded_by_user_id ?? null,
+    respondedByName: row.responded_by_name || '',
   };
 }
 
@@ -163,11 +167,15 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       challenged_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
       message TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'open',
+      acceptance_status TEXT NOT NULL DEFAULT 'pending',
+      accepted_at TEXT DEFAULT NULL,
       match_id INTEGER REFERENCES matches(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL,
       resolved_at TEXT DEFAULT NULL,
       created_by_user_id TEXT DEFAULT NULL,
       created_by_name TEXT NOT NULL DEFAULT '',
+      responded_by_user_id TEXT DEFAULT NULL,
+      responded_by_name TEXT NOT NULL DEFAULT '',
       CHECK (challenger_id != challenged_id)
     );
 
@@ -201,6 +209,20 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
   if (!matchCols.some((c) => c.name === 'created_by_name')) {
     db.exec("ALTER TABLE matches ADD COLUMN created_by_name TEXT NOT NULL DEFAULT ''");
+  }
+
+  const challengeCols = db.prepare('PRAGMA table_info(challenges)').all();
+  if (!challengeCols.some((c) => c.name === 'acceptance_status')) {
+    db.exec("ALTER TABLE challenges ADD COLUMN acceptance_status TEXT NOT NULL DEFAULT 'pending'");
+  }
+  if (!challengeCols.some((c) => c.name === 'accepted_at')) {
+    db.exec('ALTER TABLE challenges ADD COLUMN accepted_at TEXT DEFAULT NULL');
+  }
+  if (!challengeCols.some((c) => c.name === 'responded_by_user_id')) {
+    db.exec('ALTER TABLE challenges ADD COLUMN responded_by_user_id TEXT DEFAULT NULL');
+  }
+  if (!challengeCols.some((c) => c.name === 'responded_by_name')) {
+    db.exec("ALTER TABLE challenges ADD COLUMN responded_by_name TEXT NOT NULL DEFAULT ''");
   }
 
   function getSetting(key) {
@@ -551,6 +573,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
       `UPDATE challenges
        SET status = 'completed', match_id = ?, resolved_at = ?
        WHERE status = 'open'
+         AND acceptance_status = 'accepted'
          AND ((challenger_id = ? AND challenged_id = ?) OR (challenger_id = ? AND challenged_id = ?))`,
     ).run(matchId, now, p1.id, p2.id, p2.id, p1.id);
 
@@ -868,8 +891,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     const betsMap = getChallengeBetsMap();
     const rows = db
       .prepare(
-        `SELECT id, challenger_id, challenged_id, message, status, match_id,
-                created_at, resolved_at, created_by_user_id, created_by_name
+        `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
+                match_id, created_at, resolved_at, created_by_user_id, created_by_name,
+                responded_by_user_id, responded_by_name
          FROM challenges
          ORDER BY created_at DESC, id DESC`,
       )
@@ -884,8 +908,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     const betsMap = getChallengeBetsMap();
     const row = db
       .prepare(
-        `SELECT id, challenger_id, challenged_id, message, status, match_id,
-                created_at, resolved_at, created_by_user_id, created_by_name
+        `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
+                match_id, created_at, resolved_at, created_by_user_id, created_by_name,
+                responded_by_user_id, responded_by_name
          FROM challenges WHERE id = ?`,
       )
       .get(Number(id));
@@ -930,13 +955,59 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     const info = db
       .prepare(
         `INSERT INTO challenges (
-          challenger_id, challenged_id, message, status, created_at, created_by_user_id, created_by_name
-        ) VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+          challenger_id, challenged_id, message, status, acceptance_status, created_at, created_by_user_id, created_by_name
+        ) VALUES (?, ?, ?, 'open', 'pending', ?, ?, ?)`,
       )
       .run(p1.id, p2.id, validation.message, now, createdByUserId, createdByName);
 
     bumpRevision();
     return { challenge: getChallengeById(info.lastInsertRowid) };
+  }
+
+  function acceptChallenge(id, respondedBy = null) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    if (current.acceptanceStatus === 'accepted') {
+      return { error: 'Este desafio já foi aceito.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    const userId = respondedBy?.userId != null ? String(respondedBy.userId) : null;
+    const userName = respondedBy?.name ? normalizeName(respondedBy.name) : '';
+    db.prepare(
+      `UPDATE challenges
+       SET acceptance_status = 'accepted', accepted_at = ?, responded_by_user_id = ?, responded_by_name = ?
+       WHERE id = ?`,
+    ).run(now, userId, userName, current.id);
+    bumpRevision();
+    return { challenge: getChallengeById(current.id) };
+  }
+
+  function declineChallenge(id, respondedBy = null) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    if (current.status !== 'open') {
+      return { error: 'Este desafio já foi encerrado.', status: 400 };
+    }
+    if (current.acceptanceStatus === 'accepted') {
+      return { error: 'Desafio já foi aceito — use Cancelar se a partida não for ocorrer.', status: 400 };
+    }
+    const now = new Date().toISOString();
+    const userId = respondedBy?.userId != null ? String(respondedBy.userId) : null;
+    const userName = respondedBy?.name ? normalizeName(respondedBy.name) : '';
+    db.prepare(
+      `UPDATE challenges
+       SET status = 'declined', acceptance_status = 'declined', resolved_at = ?, responded_by_user_id = ?, responded_by_name = ?
+       WHERE id = ?`,
+    ).run(now, userId, userName, current.id);
+    bumpRevision();
+    return { challenge: getChallengeById(current.id) };
   }
 
   function cancelChallenge(id) {
@@ -1183,7 +1254,10 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     resetDoublesMatches,
     getTeamNames,
     listChallenges,
+    getChallengeById,
     createChallenge,
+    acceptChallenge,
+    declineChallenge,
     cancelChallenge,
     betOnChallenge,
     importSnapshot,
