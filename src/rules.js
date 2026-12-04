@@ -29,9 +29,27 @@ export const AVATAR_COLORS = [
 export const DEFAULT_SETTINGS = Object.freeze({
   pointsToWin: 7,
   pointsPerWin: 3,
+  pointsPerParticipation: 1,
   winByTwo: false,
   championshipName: 'WTT - Senac World',
 });
+
+/**
+ * Compute per-match scoring breakdown: every participant earns base play points,
+ * and the winner earns an extra bonus on top.
+ */
+export function getMatchPointBreakdown(settings = DEFAULT_SETTINGS) {
+  const winBonus = Number(settings?.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const participationPoints = Number(
+    settings?.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation,
+  );
+  return {
+    participationPoints,
+    winBonus,
+    winPoints: participationPoints + winBonus,
+    lossPoints: participationPoints,
+  };
+}
 
 export function normalizeName(name) {
   return String(name ?? '').trim().replace(/\s+/g, ' ');
@@ -76,7 +94,19 @@ export function validateSettings(input) {
 
   const pointsPerWin = Number(next.pointsPerWin);
   if (!Number.isInteger(pointsPerWin) || pointsPerWin < 1 || pointsPerWin > 10) {
-    return { valid: false, message: 'Pontos por vitória na tabela deve ser um inteiro entre 1 e 10.' };
+    return { valid: false, message: 'Bônus por vitória na tabela deve ser um inteiro entre 1 e 10.' };
+  }
+
+  const pointsPerParticipation = Number(next.pointsPerParticipation);
+  if (
+    !Number.isInteger(pointsPerParticipation) ||
+    pointsPerParticipation < 0 ||
+    pointsPerParticipation > 5
+  ) {
+    return {
+      valid: false,
+      message: 'Pontos por jogar (participação) deve ser um inteiro entre 0 e 5.',
+    };
   }
 
   const championshipName = String(next.championshipName ?? '').trim();
@@ -89,6 +119,7 @@ export function validateSettings(input) {
     settings: {
       pointsToWin,
       pointsPerWin,
+      pointsPerParticipation,
       winByTwo: Boolean(next.winByTwo),
       championshipName,
     },
@@ -249,7 +280,7 @@ export function validateChallengeInput({ challengerId, challengedId, message = '
 }
 
 export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) {
-  const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const statsById = new Map();
 
   for (const player of players) {
@@ -293,15 +324,17 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
 
     if (match.score1 > match.score2) {
       p1.wins += 1;
-      p1.championshipPoints += pointsPerWin;
+      p1.championshipPoints += winPoints;
       p1.recentForm.push('V');
       p2.losses += 1;
+      p2.championshipPoints += lossPoints;
       p2.recentForm.push('D');
     } else {
       p2.wins += 1;
-      p2.championshipPoints += pointsPerWin;
+      p2.championshipPoints += winPoints;
       p2.recentForm.push('V');
       p1.losses += 1;
+      p1.championshipPoints += lossPoints;
       p1.recentForm.push('D');
     }
   }
@@ -387,7 +420,7 @@ export function computeStandings(players, matches, settings = DEFAULT_SETTINGS) 
 }
 
 export function computeDoublesStandings(players, doublesMatches, settings = DEFAULT_SETTINGS) {
-  const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const statsById = new Map();
 
   for (const player of players) {
@@ -447,10 +480,11 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
       stat.pointsAgainst += match.score2;
       if (t1Won) {
         stat.wins += 1;
-        stat.championshipPoints += pointsPerWin;
+        stat.championshipPoints += winPoints;
         stat.recentForm.push('V');
       } else {
         stat.losses += 1;
+        stat.championshipPoints += lossPoints;
         stat.recentForm.push('D');
       }
       recordPartner(stat, partnerId, t1Won, match.score1, match.score2);
@@ -465,10 +499,11 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
       stat.pointsAgainst += match.score1;
       if (!t1Won) {
         stat.wins += 1;
-        stat.championshipPoints += pointsPerWin;
+        stat.championshipPoints += winPoints;
         stat.recentForm.push('V');
       } else {
         stat.losses += 1;
+        stat.championshipPoints += lossPoints;
         stat.recentForm.push('D');
       }
       recordPartner(stat, partnerId, !t1Won, match.score2, match.score1);
@@ -608,7 +643,7 @@ export function computeDoublesTeams(
   settings = DEFAULT_SETTINGS,
   teamNames = {},
 ) {
-  const pointsPerWin = Number(settings.pointsPerWin ?? DEFAULT_SETTINGS.pointsPerWin);
+  const { winPoints, lossPoints } = getMatchPointBreakdown(settings);
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const standings = doublesStandings || computeDoublesStandings(players, doublesMatches, settings);
   const standingById = new Map(standings.map((s) => [s.playerId, s]));
@@ -669,15 +704,17 @@ export function computeDoublesTeams(
 
     if (t1Won) {
       t1.wins += 1;
-      t1.championshipPoints += pointsPerWin;
+      t1.championshipPoints += winPoints;
       t1.recentForm.push('V');
       t2.losses += 1;
+      t2.championshipPoints += lossPoints;
       t2.recentForm.push('D');
     } else {
       t2.wins += 1;
-      t2.championshipPoints += pointsPerWin;
+      t2.championshipPoints += winPoints;
       t2.recentForm.push('V');
       t1.losses += 1;
+      t1.championshipPoints += lossPoints;
       t1.recentForm.push('D');
     }
   }
@@ -713,9 +750,12 @@ export function computeDoublesTeams(
   }
 
   teams.sort((a, b) => {
+    if (b.championshipPoints !== a.championshipPoints) {
+      return b.championshipPoints - a.championshipPoints;
+    }
     if (b.wins !== a.wins) return b.wins - a.wins;
-    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
     if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
+    if (b.pointsFor !== a.pointsFor) return b.pointsFor - a.pointsFor;
     return b.played - a.played;
   });
 
@@ -948,7 +988,7 @@ export function computeStateRevision({
     .map(([k, v]) => `${k}=${v}`)
     .join('|');
 
-  const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
+  const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
   return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}||${teamNamesDigest}`)}`;
 }
 

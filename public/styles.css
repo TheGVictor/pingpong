@@ -592,10 +592,11 @@ button {
 }
 
 .profile-rate-pct {
-  font-size: 1.35rem;
+  font-size: 1.22rem;
   font-weight: 800;
   color: var(--primary);
   line-height: 1.05;
+  white-space: nowrap;
 }
 
 .profile-rate-label {

@@ -356,8 +356,8 @@ export function generateChampionshipFacts(state) {
       category: 'REI DA MESA',
       emoji: '👑',
       tone: 'streak',
-      headline: `${leader.winRate}% de vitórias`,
-      text: `${leaderName} lidera o campeonato com ${leader.championshipPoints} pts (${leader.wins}V - ${leader.losses}D).`,
+      headline: `${leader.championshipPoints} pts`,
+      text: `${leaderName} lidera o campeonato com ${leader.championshipPoints} pts (${leader.wins}V - ${leader.losses}D, ${leader.winRate}%).`,
       focusPlayerId: leader.playerId,
       priority: 88,
     });
@@ -638,8 +638,8 @@ export function generateDoublesFacts(state) {
       category: 'REI DAS DUPLAS',
       emoji: '👑',
       tone: 'streak',
-      headline: `${leader.winRate}% em duplas`,
-      text: `${name} lidera o ranking individual de duplas com ${leader.championshipPoints} pts (${leader.wins}V - ${leader.losses}D).`,
+      headline: `${leader.championshipPoints} pts`,
+      text: `${name} lidera o ranking individual de duplas com ${leader.championshipPoints} pts (${leader.wins}V - ${leader.losses}D, ${leader.winRate}%).`,
       focusPlayerId: leader.playerId,
       priority: 89,
     });

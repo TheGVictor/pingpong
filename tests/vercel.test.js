@@ -167,7 +167,8 @@ test('Vercel handler works end-to-end with Upstash Redis REST API and __route re
       resCreateMatch,
     );
     assert.equal(resCreateMatch.status, 201);
-    assert.equal(resCreateMatch.json().state.standings[0].championshipPoints, 3);
+    assert.equal(resCreateMatch.json().state.standings[0].championshipPoints, 4);
+    assert.equal(resCreateMatch.json().state.standings[1].championshipPoints, 1);
     assert.equal(resCreateMatch.json().state.matches.length, 1);
 
     // 4. GET /api/h2h preserves query params after __route extraction
@@ -218,7 +219,8 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
       score1: 7,
       score2: 3,
     });
-    assert.equal(afterMatch.state.standings[0].championshipPoints, 3);
+    assert.equal(afterMatch.state.standings[0].championshipPoints, 4);
+    assert.equal(afterMatch.state.standings[1].championshipPoints, 1);
     assert.equal(afterMatch.state.matches.length, 1);
     assert.equal(afterMatch.match.addedByName, 'Harlen');
 

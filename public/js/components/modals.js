@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { computeHeadToHeadComparison } from '../domain.js';
+import { computeHeadToHeadComparison, getMatchPointBreakdown } from '../domain.js';
 import {
   AVATAR_COLORS,
   escapeHtml,
@@ -270,8 +270,10 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
     if (check.valid) {
       const winner = check.winnerId === p1.id ? p1 : p2;
+      const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
+      const lossNote = lossPoints > 0 ? ` • perdedor +${lossPoints} pt` : '';
       statusBanner.className = 'rule-status-banner is-ok';
-      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${currentSettings.pointsPerWin} pts na tabela)</span>`;
+      statusBanner.innerHTML = `<span><strong>${escapeHtml(winner.name)}</strong> venceu por <strong>${s1} × ${s2}</strong> (+${winPoints} pts${lossNote})</span>`;
       saveBtn.disabled = false;
       saveBtn.textContent = match ? `Salvar (${s1} × ${s2})` : `Salvar Placar • ${s1} × ${s2}`;
     } else if (
@@ -328,9 +330,12 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     slotName2.textContent = getShortName(p2.name);
     scoreLabel1.textContent = getShortName(p1.name);
     scoreLabel2.textContent = getShortName(p2.name);
+    const { winPoints, lossPoints } = getMatchPointBreakdown(currentSettings);
+    const ptsLabel =
+      lossPoints > 0 ? `V +${winPoints} pts / J +${lossPoints} pt` : `Vitória = ${winPoints} pts`;
     ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
       currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
-    } • Vitória = ${currentSettings.pointsPerWin} pts`;
+    } • ${ptsLabel}`;
 
     syncStatusBanner();
   };
@@ -1095,6 +1100,13 @@ export function openPlayerHistoryModal({
             ? `Adicionado ${addedStamp}`
             : '';
 
+        const { winPoints, lossPoints } = getMatchPointBreakdown(state.settings);
+        const resultLabel = won
+          ? `Vitória (+${winPoints} pts)`
+          : lossPoints > 0
+            ? `Derrota (+${lossPoints} pt${lossPoints > 1 ? 's' : ''})`
+            : 'Derrota';
+
         return `
           <div class="history-match-row">
             <div class="history-match-left">
@@ -1102,7 +1114,7 @@ export function openPlayerHistoryModal({
               <div class="history-match-info">
                 <div class="history-match-opp">vs ${escapeHtml(opp.name)}</div>
                 <div class="history-match-sub">
-                  <span class="${won ? 'diff-pos' : 'diff-neg'}">${won ? `Vitória (+${state.settings.pointsPerWin} pts)` : 'Derrota'}</span>
+                  <span class="${won ? 'diff-pos' : 'diff-neg'}">${resultLabel}</span>
                   • ${escapeHtml(formatDateTime(m.playedAt))}
                   ${m.notes ? `• ${escapeHtml(m.notes)}` : ''}
                 </div>
@@ -1282,6 +1294,8 @@ export function openStandingsModal({
       })
       .join('');
 
+    const { winPoints, lossPoints, winBonus } = getMatchPointBreakdown(settings);
+
     return `
       <div class="segmented" style="margin-bottom:12px;">
         <button type="button" class="segmented-btn ${!isDoubles ? 'is-active' : ''}" data-standings-mode="singles">
@@ -1311,10 +1325,21 @@ export function openStandingsModal({
           </tbody>
         </table>
       </div>
-      <div class="tiebreak-card" style="padding:4px 0 0;">
-        <strong>Regras:</strong> 1 set até <strong>${settings.pointsToWin} pts</strong> (${settings.winByTwo ? 'vai a 2' : 'direto'}) • Vitória = <strong>${settings.pointsPerWin} pts</strong>.
-        <br>
-        <strong>Desempate:</strong> Pontos • Vitórias • ${isDoubles ? '' : 'Confronto Direto • '}Saldo de Pontos • Pontos Pró.
+      <div class="tiebreak-card" style="padding:8px 0 0;display:flex;flex-direction:column;gap:4px;">
+        <div>
+          <strong>Pontuação justa:</strong>
+          ${
+            lossPoints > 0
+              ? `Jogou = <strong>+${lossPoints} pt${lossPoints > 1 ? 's' : ''}</strong> • Venceu = <strong>+${winBonus} pts bônus</strong> (<strong>${winPoints} pts</strong> na vitória / <strong>${lossPoints} pt${lossPoints > 1 ? 's' : ''}</strong> na derrota).`
+              : `Vitória = <strong>${winPoints} pts</strong>.`
+          }
+        </div>
+        <div>
+          <strong>Por que funciona:</strong> quem joga mais acumula pontos em vez de ficar atrás de alguém com 100% em só 3 jogos — e como vencer vale ${winPoints}× mais que jogar, só perder não ultrapassa quem vence.
+        </div>
+        <div>
+          <strong>Regras & Desempate:</strong> 1 set até <strong>${settings.pointsToWin} pts</strong> (${settings.winByTwo ? 'vai a 2' : 'direto'}) • Pontos → Vitórias → ${isDoubles ? '' : 'Confronto Direto → '}Saldo de Pontos → Pontos Pró.
+        </div>
       </div>
     `;
   };
@@ -1487,7 +1512,19 @@ export function openSettingsModal({
             />
           </div>
           <div class="field-group">
-            <label class="field-label" for="set-pts-victory">Pontos por vitória</label>
+            <label class="field-label" for="set-pts-participation">Pts por jogar</label>
+            <input
+              type="number"
+              inputmode="numeric"
+              id="set-pts-participation"
+              class="input"
+              min="0"
+              max="5"
+              value="${settings.pointsPerParticipation ?? 1}"
+            />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="set-pts-victory">Bônus vitória</label>
             <input
               type="number"
               inputmode="numeric"
@@ -1499,6 +1536,8 @@ export function openSettingsModal({
             />
           </div>
         </div>
+
+        <div id="set-pts-preview" style="font-size:0.78rem;color:var(--primary);font-weight:600;background:var(--primary-soft);padding:8px 10px;border-radius:10px;"></div>
 
         <label class="toggle-row">
           <div>
@@ -1543,13 +1582,29 @@ export function openSettingsModal({
     { onClose },
   );
 
+  const ptsParticipationInput = modalRoot.querySelector('#set-pts-participation');
+  const ptsVictoryInput = modalRoot.querySelector('#set-pts-victory');
+  const ptsPreviewEl = modalRoot.querySelector('#set-pts-preview');
+  const syncPtsPreview = () => {
+    const base = Math.max(0, Number(ptsParticipationInput?.value || 0));
+    const bonus = Math.max(1, Number(ptsVictoryInput?.value || 1));
+    ptsPreviewEl.textContent =
+      base > 0
+        ? `Pontuação ativa: quem joga ganha +${base} pt${base > 1 ? 's' : ''}; quem vence leva ${base} + ${bonus} = ${base + bonus} pts no total.`
+        : `Pontuação ativa: apenas o vencedor pontua (+${bonus} pts por vitória).`;
+  };
+  syncPtsPreview();
+  ptsParticipationInput?.addEventListener('input', syncPtsPreview);
+  ptsVictoryInput?.addEventListener('input', syncPtsPreview);
+
   modalRoot.querySelector('#settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
       const res = await api.updateSettings({
         championshipName: modalRoot.querySelector('#set-champ-name').value.trim(),
         pointsToWin: Number(modalRoot.querySelector('#set-points-win').value),
-        pointsPerWin: Number(modalRoot.querySelector('#set-pts-victory').value),
+        pointsPerParticipation: Number(ptsParticipationInput.value),
+        pointsPerWin: Number(ptsVictoryInput.value),
         winByTwo: modalRoot.querySelector('#set-win-by-two').checked,
       });
       onSuccess(res.state);

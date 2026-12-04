@@ -84,8 +84,8 @@ export function renderDoublesView({
           </div>
         </div>
         <div class="profile-rate">
-          <span class="profile-rate-pct tabular">${team.winRate}%</span>
-          <span class="profile-rate-label">vitórias</span>
+          <span class="profile-rate-pct tabular">${team.championshipPoints} pts</span>
+          <span class="profile-rate-label tabular">${team.winRate}% vitórias</span>
         </div>
       </button>
     `;

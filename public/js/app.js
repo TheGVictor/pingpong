@@ -106,8 +106,14 @@ function showToast(message, isError = false) {
 function updateHeader() {
   if (!appState) return;
   const { settings } = appState;
+  const participation = Number(settings.pointsPerParticipation ?? 1);
+  const winTotal = Number(settings.pointsPerWin ?? 3) + participation;
+  const ptsCopy =
+    participation > 0
+      ? `Vitória +${winTotal} / Jogo +${participation}`
+      : `Vitória = ${winTotal} pts`;
   headerTitle.textContent = settings.championshipName;
-  rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • Vitória = ${settings.pointsPerWin} pts${
+  rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • ${ptsCopy}${
     settings.winByTwo ? ' • Vai a 2' : ''
   }`;
 }

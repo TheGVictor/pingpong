@@ -314,7 +314,8 @@ test('Vercel handler integrates with Supabase PostgREST end-to-end', async () =>
       matchRes,
     );
     assert.equal(matchRes.status, 201);
-    assert.equal(matchRes.json().state.standings[0].championshipPoints, 3);
+    assert.equal(matchRes.json().state.standings[0].championshipPoints, 4);
+    assert.equal(matchRes.json().state.standings[1].championshipPoints, 1);
     assert.equal(matchRes.json().state.standings[0].name, 'Gabriel Sancinetti');
     assert.equal(matchRes.json().state.standings[0].winRate, 100);
     const gabrielUpdated = matchRes.json().state.players.find((p) => p.id === gabriel.id);

@@ -47,6 +47,7 @@ export function renderProfilesView({
             .map((player) => {
               const stats = standingById.get(player.id);
               const winRate = stats?.winRate ?? player.winRate ?? 0;
+              const pts = stats?.championshipPoints ?? player.championshipPoints ?? 0;
               const played = stats?.played ?? player.played ?? 0;
               const wins = stats?.wins ?? player.wins ?? 0;
               const losses = stats?.losses ?? player.losses ?? 0;
@@ -123,8 +124,8 @@ export function renderProfilesView({
                     </div>
 
                     <div class="profile-rate">
-                      <span class="profile-rate-pct tabular">${winRate}%</span>
-                      <span class="profile-rate-label">vitórias</span>
+                      <span class="profile-rate-pct tabular">${pts} pts</span>
+                      <span class="profile-rate-label tabular">${winRate}% vitórias</span>
                     </div>
                   </button>
                 </div>

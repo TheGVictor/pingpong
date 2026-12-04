@@ -150,7 +150,9 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     });
     assert.equal(match1.status, 201);
     assert.equal(match1.body.state.standings[0].name, 'Gabriel Sancinetti');
-    assert.equal(match1.body.state.standings[0].championshipPoints, 3);
+    assert.equal(match1.body.state.standings[0].championshipPoints, 4);
+    assert.equal(match1.body.state.standings[1].name, 'Harlen Mendes');
+    assert.equal(match1.body.state.standings[1].championshipPoints, 1);
     assert.equal(match1.body.state.standings[0].pointDiff, 3);
 
     // Edit match1 so Harlen wins 7x5 instead
@@ -161,7 +163,7 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     });
     assert.equal(editedMatch.status, 200);
     assert.equal(editedMatch.body.state.standings[0].name, 'Harlen Mendes');
-    assert.equal(editedMatch.body.state.standings[0].championshipPoints, 3);
+    assert.equal(editedMatch.body.state.standings[0].championshipPoints, 4);
 
     // Enable win-by-two rule and record 9x7
     const settingsRes = await apiFetch(ctx.baseUrl, '/api/settings', {
@@ -348,7 +350,8 @@ test('POST /api/import restores players, matches, and settings from JSON backup 
     assert.equal(imported.body.importedPlayers, 2);
     assert.equal(imported.body.importedMatches, 1);
     assert.equal(imported.body.state.settings.championshipName, 'Copa Escritório');
-    assert.equal(imported.body.state.standings[0].championshipPoints, 3);
+    assert.equal(imported.body.state.standings[0].championshipPoints, 4);
+    assert.equal(imported.body.state.standings[1].championshipPoints, 1);
     assert.equal(imported.body.state.matches[0].addedByName, 'Harlen');
   } finally {
     await ctx.close();

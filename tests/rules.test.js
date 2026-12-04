@@ -2,13 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_SETTINGS,
+  computeDoublesStandings,
+  computeDoublesTeams,
   computeHeadToHead,
   computeHeadToHeadComparison,
   computeStandings,
   sanitizePhotoUrl,
   validateMatchInput,
+  validateSettings,
 } from '../src/rules.js';
-import { computeHeadToHeadComparison as clientComputeHeadToHeadComparison } from '../public/js/domain.js';
+import {
+  computeHeadToHeadComparison as clientComputeHeadToHeadComparison,
+  computeStandings as clientComputeStandings,
+} from '../public/js/domain.js';
 import { evaluateMatchPreview } from '../public/js/format.js';
 
 test('validateMatchInput accepts standard 7-point match results (direct 7)', () => {
@@ -70,7 +76,7 @@ test('validateMatchInput enforces win-by-two rule when enabled', () => {
   );
 });
 
-test('computeStandings awards 3 points per win and applies head-to-head tiebreaker', () => {
+test('computeStandings awards 4 pts on win (1 play + 3 bonus) and 1 pt on loss with head-to-head tiebreaker', () => {
   const players = [
     { id: 1, name: 'Gabriel Sancinetti', color: '#0f4c81', active: true },
     { id: 2, name: 'Harlen Mendes', color: '#e65100', active: true },
@@ -110,16 +116,16 @@ test('computeStandings awards 3 points per win and applies head-to-head tiebreak
   const standings = computeStandings(players, matches, DEFAULT_SETTINGS);
 
   assert.equal(standings[0].name, 'Leonardo Magalhães');
-  assert.equal(standings[0].championshipPoints, 6);
+  assert.equal(standings[0].championshipPoints, 8);
 
   // Gabriel (diff -1) must rank ahead of Harlen (diff +6) because Gabriel beat Harlen H2H!
   assert.equal(standings[1].name, 'Gabriel Sancinetti');
-  assert.equal(standings[1].championshipPoints, 3);
+  assert.equal(standings[1].championshipPoints, 5);
   assert.equal(standings[2].name, 'Harlen Mendes');
-  assert.equal(standings[2].championshipPoints, 3);
+  assert.equal(standings[2].championshipPoints, 5);
 
   assert.equal(standings[3].name, 'Iuri Hidalgo');
-  assert.equal(standings[3].championshipPoints, 0);
+  assert.equal(standings[3].championshipPoints, 2);
 });
 
 test('computeHeadToHead aggregates matches in either player order', () => {
@@ -283,4 +289,86 @@ test('computeHeadToHeadComparison computes duel metrics, overall stats, best win
   assert.deepEqual(serverCmp.playerB.h2hBestWin, { scoreFor: 7, scoreAgainst: 5, margin: 2 });
   assert.equal(serverCmp.playerB.rank, 2);
   assert.equal(serverCmp.playerB.overallWinRate, 33);
+});
+
+test('fair points system ranks 10 games / 6 wins ahead of 3 games / 3 wins while preventing 0-win spam from passing undefeated', () => {
+  const players = [
+    { id: 1, name: 'Ativo Forte', color: '#0f4c81', active: true },
+    { id: 2, name: 'Invicto Curto', color: '#e65100', active: true },
+    { id: 3, name: 'Só Derrotas', color: '#00796b', active: true },
+    { id: 4, name: 'Sparring', color: '#6a1b9a', active: true },
+  ];
+
+  let nextId = 1;
+  const matches = [];
+  const addMatch = (winnerId, loserId) => {
+    matches.push({
+      id: nextId++,
+      player1Id: winnerId,
+      player2Id: loserId,
+      score1: 7,
+      score2: 4,
+      playedAt: `2026-12-04T10:${String(nextId).padStart(2, '0')}:00Z`,
+    });
+  };
+
+  // Player 1: 6V - 4D (10 games, 60% winRate -> 28 pts)
+  for (let i = 0; i < 6; i += 1) addMatch(1, 4);
+  for (let i = 0; i < 4; i += 1) addMatch(4, 1);
+
+  // Player 2: 3V - 0D (3 games, 100% winRate -> 12 pts)
+  for (let i = 0; i < 3; i += 1) addMatch(2, 4);
+
+  // Player 3: 0V - 10D (10 games, 0% winRate -> 10 pts)
+  for (let i = 0; i < 10; i += 1) addMatch(4, 3);
+
+  const standings = computeStandings(players, matches, DEFAULT_SETTINGS);
+  const clientStandings = clientComputeStandings(players, matches, DEFAULT_SETTINGS);
+  assert.deepEqual(clientStandings, standings);
+
+  const byId = new Map(standings.map((row) => [row.playerId, row]));
+  assert.equal(byId.get(1).championshipPoints, 28);
+  assert.equal(byId.get(2).championshipPoints, 12);
+  assert.equal(byId.get(3).championshipPoints, 10);
+
+  // 10 games / 6 wins (60%) MUST outrank 3 games / 3 wins (100%)
+  assert.equal(byId.get(1).rank < byId.get(2).rank, true);
+  // 3 games / 3 wins MUST still stay ahead of 0V - 10D
+  assert.equal(byId.get(2).rank < byId.get(3).rank, true);
+
+  // Doubles teams and individual doubles standings use the same fair points rule
+  const doublesMatches = [
+    ...Array.from({ length: 6 }, (_, i) => ({
+      id: i + 1,
+      team1Player1Id: 1,
+      team1Player2Id: 4,
+      team2Player1Id: 2,
+      team2Player2Id: 3,
+      score1: 7,
+      score2: 3,
+      playedAt: `2026-12-04T11:0${i}:00Z`,
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: i + 10,
+      team1Player1Id: 2,
+      team1Player2Id: 3,
+      team2Player1Id: 1,
+      team2Player2Id: 4,
+      score1: 7,
+      score2: 4,
+      playedAt: `2026-12-04T11:1${i}:00Z`,
+    })),
+  ];
+  const dStandings = computeDoublesStandings(players, doublesMatches, DEFAULT_SETTINGS);
+  const dTeams = computeDoublesTeams(players, doublesMatches, dStandings, DEFAULT_SETTINGS);
+  assert.equal(dTeams[0].teamKey, '1:4');
+  assert.equal(dTeams[0].championshipPoints, 28);
+  assert.equal(dTeams[1].teamKey, '2:3');
+  assert.equal(dTeams[1].championshipPoints, 22);
+
+  // Admin can customize or disable participation points cleanly
+  assert.equal(validateSettings({ pointsPerParticipation: 0 }).settings.pointsPerParticipation, 0);
+  assert.equal(validateSettings({ pointsPerParticipation: 2 }).settings.pointsPerParticipation, 2);
+  assert.equal(validateSettings({ pointsPerParticipation: -1 }).valid, false);
+  assert.equal(validateSettings({ pointsPerParticipation: 6 }).valid, false);
 });
