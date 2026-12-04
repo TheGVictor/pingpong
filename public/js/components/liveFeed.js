@@ -1,7 +1,8 @@
 import { escapeHtml } from '../format.js';
 import { buildMarqueeHeadlines } from '../facts.js';
 
-const ROTATE_INTERVAL_MS = 5800;
+const ROTATE_INTERVAL_MS = 6200;
+const INITIAL_REVEALED_COUNT = 8;
 
 /**
  * Render and manage the persistent sports-ticker marquee bar right under the header.
@@ -9,6 +10,7 @@ const ROTATE_INTERVAL_MS = 5800;
 export function createMarqueeController({ container, onSelectFact, onOpenAllFacts }) {
   let lastDigest = '';
   let lastStatusHtml = '';
+  let cycleOffset = 0;
   let currentStatus = {
     status: 'live',
     transport: 'poll',
@@ -39,10 +41,9 @@ export function createMarqueeController({ container, onSelectFact, onOpenAllFact
     }
   }
 
-  function render(facts = []) {
-    currentFacts = facts;
-    const headlines = buildMarqueeHeadlines(facts);
-    const digest = headlines.map((h) => `${h.id}:${h.text}`).join('|');
+  function paintTrack() {
+    const headlines = buildMarqueeHeadlines(currentFacts, { maxItems: 8, offset: cycleOffset });
+    const digest = `${cycleOffset}|${headlines.map((h) => `${h.id}:${h.text}`).join('|')}`;
 
     if (container.innerHTML && digest === lastDigest) {
       renderStatusBadge();
@@ -67,7 +68,10 @@ export function createMarqueeController({ container, onSelectFact, onOpenAllFact
       )
       .join('<span class="marquee-sep" aria-hidden="true">•</span>');
 
-    const durationSec = Math.max(18, Math.min(48, Math.round(headlines.reduce((sum, i) => sum + i.text.length, 0) * 0.14)));
+    const durationSec = Math.max(
+      22,
+      Math.min(72, Math.round(headlines.reduce((sum, i) => sum + i.text.length, 0) * 0.14)),
+    );
 
     container.innerHTML = `
       <div class="live-marquee-inner">
@@ -97,6 +101,28 @@ export function createMarqueeController({ container, onSelectFact, onOpenAllFact
         }
       });
     });
+
+    const track = container.querySelector('.marquee-track');
+    if (track && currentFacts.length > 8) {
+      track.addEventListener(
+        'animationiteration',
+        () => {
+          const poolLen = Math.max(1, currentFacts.length - 2);
+          cycleOffset = (cycleOffset + 6) % poolLen;
+          paintTrack();
+        },
+        { once: true },
+      );
+    }
+  }
+
+  function render(facts = []) {
+    const prevTopId = currentFacts[0]?.id;
+    currentFacts = facts;
+    if (facts[0]?.id !== prevTopId) {
+      cycleOffset = 0;
+    }
+    paintTrack();
   }
 
   return {
@@ -107,11 +133,14 @@ export function createMarqueeController({ container, onSelectFact, onOpenAllFact
 
 /**
  * Interactive auto-rotating "Fatos da Mesa" flash cards placed at the top of the home view.
+ * Reveals additional resenha pack phrases gradually over time so they trickle in naturally.
  */
 export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPaused }) {
   let hostEl = null;
-  let facts = [];
+  let allFacts = [];
+  let revealedCount = 0;
   let activeIndex = 0;
+  let timerTicks = 0;
   let timer = null;
   let touchStartX = null;
   let lastFactsDigest = '';
@@ -125,30 +154,40 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
 
   function startTimer() {
     stopTimer();
-    if (facts.length <= 1) return;
+    if (allFacts.length <= 1) return;
     timer = setInterval(() => {
       if (document.hidden || isPaused?.() || !hostEl || !hostEl.isConnected) return;
-      activeIndex = (activeIndex + 1) % facts.length;
+      timerTicks += 1;
+      // Unlock one more resenha phrase every 2 rotations so news gradually expands over time
+      if (timerTicks % 2 === 0 && revealedCount < allFacts.length) {
+        revealedCount += 1;
+      }
+      const span = Math.max(1, revealedCount);
+      activeIndex = (activeIndex + 1) % span;
       paintCard();
     }, ROTATE_INTERVAL_MS);
   }
 
   function step(delta) {
-    if (facts.length <= 1) return;
-    activeIndex = (activeIndex + delta + facts.length) % facts.length;
+    if (allFacts.length <= 1) return;
+    if (delta > 0 && activeIndex >= revealedCount - 1 && revealedCount < allFacts.length) {
+      revealedCount += 1;
+    }
+    const span = Math.max(1, revealedCount);
+    activeIndex = (activeIndex + delta + span) % span;
     paintCard();
     startTimer();
   }
 
   function paintCard() {
     if (!hostEl) return;
-    if (facts.length === 0) {
+    if (allFacts.length === 0 || revealedCount === 0) {
       hostEl.innerHTML = '';
       return;
     }
 
-    if (activeIndex >= facts.length) activeIndex = 0;
-    const fact = facts[activeIndex];
+    if (activeIndex >= revealedCount) activeIndex = 0;
+    const fact = allFacts[activeIndex];
 
     hostEl.innerHTML = `
       <section class="flashcard-shell tone-${escapeHtml(fact.tone || 'news')}" aria-label="Fatos engraçados do campeonato">
@@ -162,7 +201,7 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
           </div>
 
           <div class="flashcard-controls">
-            <span class="flashcard-counter tabular">${activeIndex + 1}/${facts.length}</span>
+            <span class="flashcard-counter tabular">${activeIndex + 1}/${revealedCount}</span>
             <button type="button" class="flashcard-nav-btn" data-flash-prev aria-label="Fato anterior">‹</button>
             <button type="button" class="flashcard-nav-btn" data-flash-next aria-label="Próximo fato">›</button>
           </div>
@@ -185,7 +224,7 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
             <div class="flashcard-progress-fill" style="animation-duration:${ROTATE_INTERVAL_MS}ms"></div>
           </div>
           <button type="button" class="flashcard-all-btn" data-flash-all>
-            Ver todos (${facts.length})
+            Ver todos (${allFacts.length})
           </button>
         </div>
       </section>
@@ -202,13 +241,13 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
     });
     hostEl.querySelector('[data-flash-all]')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      onOpenAllFacts?.(facts);
+      onOpenAllFacts?.(allFacts);
     });
     hostEl.querySelector('[data-flash-action]')?.addEventListener('click', () => {
       if (fact.focusTeamKey || fact.focusPlayerId) {
         onOpenPlayer?.(fact.focusPlayerId, fact);
       } else {
-        onOpenAllFacts?.(facts);
+        onOpenAllFacts?.(allFacts);
       }
     });
 
@@ -242,16 +281,22 @@ export function createFlashCardsController({ onOpenPlayer, onOpenAllFacts, isPau
     }
     lastFactsDigest = nextDigest;
 
-    const prevTopId = facts[0]?.id;
-    const prevCurrentId = facts[activeIndex]?.id;
-    facts = nextFacts || [];
+    const prevTopId = allFacts[0]?.id;
+    const prevCurrentId = allFacts[activeIndex]?.id;
+    allFacts = nextFacts || [];
 
-    if (jumpToFresh || !prevCurrentId || (facts[0]?.id && facts[0].id !== prevTopId && prevTopId)) {
+    if (revealedCount === 0) {
+      revealedCount = Math.min(allFacts.length, INITIAL_REVEALED_COUNT);
+    } else {
+      revealedCount = Math.min(allFacts.length, Math.max(INITIAL_REVEALED_COUNT, revealedCount));
+    }
+
+    if (jumpToFresh || !prevCurrentId || (allFacts[0]?.id && allFacts[0].id !== prevTopId && prevTopId)) {
       activeIndex = 0;
     } else {
-      const keptIdx = facts.findIndex((f) => f.id === prevCurrentId);
-      if (keptIdx >= 0) activeIndex = keptIdx;
-      else if (activeIndex >= facts.length) activeIndex = 0;
+      const keptIdx = allFacts.findIndex((f) => f.id === prevCurrentId);
+      if (keptIdx >= 0 && keptIdx < revealedCount) activeIndex = keptIdx;
+      else if (activeIndex >= revealedCount) activeIndex = 0;
     }
 
     paintCard();

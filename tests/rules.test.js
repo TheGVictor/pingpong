@@ -247,6 +247,64 @@ test('generateChampionshipFacts builds humorous facts for shutouts, marathon gam
   assert.equal(marquee.length > 0 && marquee.length <= 8, true);
 });
 
+test('RESENHA_PACK provides 30+ unique phrases, new dynamic situations trigger, and marquee rotates gradually', async () => {
+  const { buildChampionshipSnapshot, INITIAL_PLAYERS: SEED_PLAYERS } = await import(
+    '../src/rules.js'
+  );
+  const {
+    RESENHA_PACK,
+    buildMarqueeHeadlines,
+    generateChampionshipFacts,
+    generateDoublesFacts,
+  } = await import('../public/js/facts.js');
+
+  assert.equal(RESENHA_PACK.length >= 30, true);
+  assert.equal(new Set(RESENHA_PACK.map((item) => item.key)).size, RESENHA_PACK.length);
+
+  const players = SEED_PLAYERS.slice(0, 5).map((p, idx) => ({
+    id: idx + 1,
+    ...p,
+    nickname: '',
+    active: true,
+  }));
+  const matches = [
+    // 7x1 ("Gol de honra") + same-day split between 1 & 2
+    { id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 1, playedAt: '2026-12-04T11:00:00Z' },
+    { id: 2, player1Id: 2, player2Id: 1, score1: 7, score2: 6, playedAt: '2026-12-04T11:15:00Z' },
+    // 2 shutouts by player 1 -> "Fábrica de pneus"
+    { id: 3, player1Id: 1, player2Id: 3, score1: 7, score2: 0, playedAt: '2026-12-04T11:25:00Z' },
+    { id: 4, player1Id: 1, player2Id: 4, score1: 7, score2: 0, playedAt: '2026-12-04T11:35:00Z' },
+    // Player 2 gets into another 6x6+ match -> "Coração de aço"
+    { id: 5, player1Id: 3, player2Id: 2, score1: 7, score2: 6, playedAt: '2026-12-04T11:45:00Z' },
+  ];
+
+  const snapshot = buildChampionshipSnapshot({
+    settings: DEFAULT_SETTINGS,
+    players,
+    matches,
+  });
+
+  const facts = generateChampionshipFacts(snapshot);
+  assert.equal(facts.length >= 35, true);
+  assert.equal(facts.some((f) => f.category === 'GOL DE HONRA'), true);
+  assert.equal(facts.some((f) => f.category === 'FÁBRICA DE PNEUS'), true);
+  assert.equal(facts.some((f) => f.category === 'TROCO NA HORA'), true);
+  assert.equal(facts.some((f) => f.category === 'CORAÇÃO DE AÇO'), true);
+  assert.equal(facts.some((f) => f.category === 'CADÊ VOCÊ?'), true);
+
+  const pageA = buildMarqueeHeadlines(facts, { maxItems: 8, offset: 0 });
+  const pageB = buildMarqueeHeadlines(facts, { maxItems: 8, offset: 6 });
+  assert.equal(pageA.length, 8);
+  assert.equal(pageB.length, 8);
+  assert.notDeepEqual(
+    pageA.map((h) => h.id),
+    pageB.map((h) => h.id),
+  );
+
+  const doublesFacts = generateDoublesFacts(snapshot);
+  assert.equal(doublesFacts.length >= 30, true);
+});
+
 test('computeHeadToHeadComparison computes duel metrics, overall stats, best win, and streak across server and client', () => {
   const players = [
     { id: 1, name: 'Gustavo', color: '#0f4c81', active: true },

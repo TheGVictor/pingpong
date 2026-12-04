@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from './domain.js';
+import { DEFAULT_SETTINGS, getMatchPointBreakdown, isDeuceMatch } from './domain.js';
 import { getShortName } from './format.js';
 
 function formatFactDate(isoString) {
@@ -10,6 +10,306 @@ function formatFactDate(isoString) {
     month: '2-digit',
   }).format(date);
 }
+
+export const RESENHA_PACK = Object.freeze([
+  {
+    key: 'quina-imaginaria',
+    category: 'VAR DA MESA',
+    emoji: '🧐',
+    tone: 'roast',
+    headline: 'Polêmica na quina',
+    focusRole: 'playerA',
+    buildText: ({ playerA }) =>
+      `VAR da mesa analisa lance duvidoso: ${playerA} jura que aquela bola pegou na casquinha.`,
+  },
+  {
+    key: 'saque-escondido',
+    category: 'RÁDIO CORREDOR',
+    emoji: '🤫',
+    tone: 'news',
+    headline: 'Treino secreto',
+    focusRole: 'playerB',
+    buildText: ({ playerB }) =>
+      `Rádio corredor informa: viram ${playerB} treinando saque escondido antes do almoço.`,
+  },
+  {
+    key: 'ar-condicionado',
+    category: 'DESCULPA OFICIAL',
+    emoji: '🌬️',
+    tone: 'roast',
+    headline: 'Culpa do vento',
+    buildText: () =>
+      'Boletim meteorológico da sala: já tem jogador culpando a corrente do ar-condicionado pela derrota.',
+  },
+  {
+    key: 'mesa-torta',
+    category: 'CIÊNCIA DUVIDOSA',
+    emoji: '📐',
+    tone: 'roast',
+    headline: '87% das derrotas',
+    buildText: () =>
+      'Estatística sem comprovação: 87% dos erros de recepção terminam com "essa mesa tá empenada".',
+  },
+  {
+    key: 'raquete-sem-efeito',
+    category: 'BASTIDORES',
+    emoji: '🏓',
+    tone: 'roast',
+    headline: 'Culpa da borracha',
+    focusRole: 'playerA',
+    buildText: ({ playerA }) =>
+      `Desculpa nº 4 do manual: "Hoje minha raquete não tá pegando efeito", suspeita ${playerA}.`,
+  },
+  {
+    key: 'cafe-esfriou',
+    category: 'CLIMA DE WTT',
+    emoji: '☕',
+    tone: 'epic',
+    headline: 'Rali de respeito',
+    buildText: () =>
+      'Clima de campeonato mundial: até o café esfria na caneca quando sai rali de 15 trocas seguidas.',
+  },
+  {
+    key: 'agua-e-humildade',
+    category: 'LEI DA MESA',
+    emoji: '🥚',
+    tone: 'roast',
+    headline: 'Código de honra',
+    buildText: ({ target }) =>
+      `Regra não oficial da mesa: perdeu de ${target}×0, a próxima partida é jogada só na humildade.`,
+  },
+  {
+    key: 'fita-branca-invicta',
+    category: 'PLANTÃO',
+    emoji: '🕸️',
+    tone: 'stats',
+    headline: 'Líder absoluta',
+    buildText: () =>
+      'Atualização do placar: a fita branca da rede segue invicta barrando os cortados mais ousados do dia.',
+  },
+  {
+    key: 'faz-tempo-nao-jogo',
+    category: 'BLEFE CLÁSSICO',
+    emoji: '🎭',
+    tone: 'roast',
+    headline: 'Cuidado com o blefe',
+    buildText: () =>
+      'Teoria comprovada: quem chega dizendo "faz meses que não jogo" é quem mais dá trabalho.',
+  },
+  {
+    key: 'modo-serio',
+    category: 'RESENHA DA MESA',
+    emoji: '🕶️',
+    tone: 'streak',
+    headline: 'Foco total',
+    focusRole: 'leader',
+    buildText: ({ leader }) =>
+      `${leader} entrou no modo concentração máxima — quando respira fundo no saque, vem pancada.`,
+  },
+  {
+    key: 'honra-no-6x6',
+    category: 'JOGO DURO',
+    emoji: '🔥',
+    tone: 'epic',
+    headline: 'Vale +2 pontos!',
+    buildText: ({ deuceScore, deuceLossPoints }) =>
+      `Lembrete justo: levou o set pro ${deuceScore}×${deuceScore}+ (tipo 15×13)? Mesmo perdendo, sai com +${deuceLossPoints} pontos!`,
+  },
+  {
+    key: 'campeao-de-3-jogos',
+    category: 'DICA DE OURO',
+    emoji: '📈',
+    tone: 'news',
+    headline: 'Tem que ir pra mesa',
+    buildText: () =>
+      'Aviso aos defensores do 100% em 3 jogos: quem joga mais também pontua e passa na classificação!',
+  },
+  {
+    key: 'bolinha-amassada',
+    category: 'PATRIMÔNIO',
+    emoji: '🟡',
+    tone: 'roast',
+    headline: 'Relíquia da firma',
+    buildText: () =>
+      'Patrimônio histórico da sala: aquela bolinha meio oval que ninguém tem coragem de aposentar no meio do set.',
+  },
+  {
+    key: 'cardio-do-dia',
+    category: 'SAÚDE NA MESA',
+    emoji: '🫀',
+    tone: 'stats',
+    headline: 'Academia tá em dia',
+    buildText: () =>
+      'Recomendação médica duvidosa: passar de 12×12 numa partida apertada já conta como o cardio do dia.',
+  },
+  {
+    key: 'curtinha-maldosa',
+    category: 'ANÁLISE TÁTICA',
+    emoji: '🥷',
+    tone: 'rivalry',
+    headline: 'Golpe frio',
+    buildText: () =>
+      'Análise técnica: empurrar o adversário lá no fundo e soltar curtinha na rede segue sendo covardia legalizada.',
+  },
+  {
+    key: 'so-para-aquecer',
+    category: 'CRÔNICA DA MESA',
+    emoji: '🔥',
+    tone: 'roast',
+    headline: 'Clássico instantâneo',
+    buildText: () =>
+      'Frase mais ouvida da semana: "Essa não valeu, foi só pra aquecer o braço!" (dita após perder de 7×2).',
+  },
+  {
+    key: 'encarada-na-fila',
+    category: 'RESENHA',
+    emoji: '👀',
+    tone: 'rivalry',
+    headline: 'Clima esquentou',
+    focusRole: 'playerA',
+    buildText: ({ playerA, playerB }) =>
+      `Bastidores: ${playerA} e ${playerB} trocaram aquele olhar na fila da mesa. Vem revanche!`,
+  },
+  {
+    key: 'conferindo-celular',
+    category: 'FLAGRA',
+    emoji: '📱',
+    tone: 'news',
+    headline: 'De olho no ranking',
+    focusRole: 'mostActive',
+    buildText: ({ mostActive }) =>
+      `Flagra do dia: ${mostActive} atualizando a tabela no celular cinco segundos depois de fechar o placar.`,
+  },
+  {
+    key: 'radar-de-velocidade',
+    category: 'RITMO FORTE',
+    emoji: '🚀',
+    tone: 'streak',
+    headline: 'Ritmo acelerado',
+    focusRole: 'leader',
+    buildText: ({ leader }) =>
+      `Se ${leader} continuar somando pontos nesse ritmo, vão precisar instalar radar de velocidade na mesa.`,
+  },
+  {
+    key: 'replays-mentais',
+    category: 'ANÁLISE',
+    emoji: '🧠',
+    tone: 'stats',
+    headline: 'Estudo tático',
+    focusRole: 'playerB',
+    buildText: ({ playerB }) =>
+      `Segundo fontes próximas, a galera já está estudando o backhand de ${playerB} nos replays mentais.`,
+  },
+  {
+    key: 'dupla-ora',
+    category: 'MODO DUPLAS',
+    emoji: '🙏',
+    tone: 'roast',
+    headline: 'Psicologia de dupla',
+    buildText: () =>
+      'Verdade universal das duplas: um parceiro tenta salvar toda bola impossível e o outro só reza.',
+  },
+  {
+    key: 'silencio-6x6',
+    category: 'ALTA TENSÃO',
+    emoji: '😬',
+    tone: 'epic',
+    headline: 'Haja coração',
+    buildText: ({ deuceScore }) =>
+      `Quem diz que é só brincadeira nunca ouviu o silêncio tenso da sala quando o jogo chega em ${deuceScore}×${deuceScore}.`,
+  },
+  {
+    key: 'saque-facil-errado',
+    category: 'PÓS-JOGO',
+    emoji: '🤦',
+    tone: 'roast',
+    headline: 'Lamento clássico',
+    buildText: () =>
+      'Discurso pós-jogo mais tradicional: "Se eu não tivesse errado aquele saque fácil na rede, o set era meu!"',
+  },
+  {
+    key: 'coach-da-plateia',
+    category: 'PALPITEIRO',
+    emoji: '📢',
+    tone: 'roast',
+    headline: 'Técnico de fora',
+    buildText: () =>
+      'Momento coach da arquibancada: "Solta o braço e confia!" — dois segundos depois a bola vai na parede.',
+  },
+  {
+    key: 'recado-lanterna',
+    category: 'REVANCHE',
+    emoji: '💪',
+    tone: 'news',
+    headline: 'Jogo a jogo',
+    buildText: ({ lossPoints }) =>
+      `Recado para quem tá embaixo: cada jogo já garante +${lossPoints} pt — nunca desista do set!`,
+  },
+  {
+    key: 'pose-de-lider',
+    category: 'BASTIDORES',
+    emoji: '📸',
+    tone: 'streak',
+    headline: 'Foto no pódio',
+    focusRole: 'leader',
+    buildText: ({ leader }) =>
+      `Ninguém confirma oficialmente, mas ${leader} já teria escolhido a foto especial para o card do 1º lugar.`,
+  },
+  {
+    key: 'cafe-do-desafio',
+    category: 'DESAFIOS X1',
+    emoji: '⚔️',
+    tone: 'rivalry',
+    headline: 'Chamou tem que ir',
+    buildText: () =>
+      'Regra de etiqueta da sala: aceitou o desafio aberto e sumiu da mesa? Já entra na dívida do café!',
+  },
+  {
+    key: 'respeito-15x13',
+    category: 'CLÁSSICO',
+    emoji: '🏆',
+    tone: 'epic',
+    headline: 'Jogo memorável',
+    buildText: () =>
+      'Estatuto não escrito da firma: partida que passa de 14×14 merece aplauso até de quem perdeu.',
+  },
+  {
+    key: 'fogo-amigo-duplas',
+    category: 'MODO DUPLAS',
+    emoji: '💥',
+    tone: 'roast',
+    headline: 'Sintonia ou caos',
+    buildText: () =>
+      'No modo duplas, esbarrar na raquete do próprio parceiro na hora do smash rende meme na mesa na hora.',
+  },
+  {
+    key: 'plateia-pressiona',
+    category: 'PRESSÃO',
+    emoji: '👀',
+    tone: 'news',
+    headline: 'Olho vivo',
+    buildText: () =>
+      'Curiosidade científica: a chance de errar um saque simples dobra assim que três pessoas param para assistir.',
+  },
+  {
+    key: 'honra-na-sala',
+    category: 'RESENHA',
+    emoji: '🎯',
+    tone: 'news',
+    headline: 'Vale tudo',
+    buildText: () =>
+      'O verdadeiro troféu do intervalo não é só o ranking — é voltar pra cadeira contando vantagem até às 18h.',
+  },
+  {
+    key: 'ponto-bonito',
+    category: 'ESPETÁCULO',
+    emoji: '✨',
+    tone: 'epic',
+    headline: 'Jogada de placa',
+    buildText: ({ winPoints }) =>
+      `Um winner no cantinho vale +${winPoints} pts na tabela — mas o olhar de espanto do adversário não tem preço!`,
+  },
+]);
 
 function buildFriendlyNamesMap(players = []) {
   const firstCounts = new Map();
@@ -66,6 +366,68 @@ function pickVariant(variants, seed) {
   return variants[Math.abs(Number(seed) || 0) % variants.length];
 }
 
+function buildResenhaFacts({
+  settings,
+  players = [],
+  standings = [],
+  friendlyNames,
+  seed = 0,
+  prefix = 'resenha',
+}) {
+  const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(settings);
+  const target = Number(settings?.pointsToWin ?? 7);
+  const deuceScore = target - 1;
+
+  const active = players.filter((p) => p.active);
+  const nameOf = (id, fallback) =>
+    (id && (friendlyNames.get(id) || getShortName(players.find((p) => p.id === id)?.name))) ||
+    fallback;
+
+  const leaderRow = standings.find((s) => s.played > 0) || standings[0];
+  const mostActiveRow = [...standings].sort((a, b) => b.played - a.played)[0];
+  const pool = active.length > 0 ? active : players;
+  const idxA = pool.length > 0 ? Math.abs(seed) % pool.length : 0;
+  const idxB = pool.length > 1 ? (idxA + 1) % pool.length : 0;
+  const pA = pool[idxA];
+  const pB = pool[idxB];
+
+  const ctx = {
+    target,
+    deuceScore,
+    winPoints,
+    lossPoints,
+    deuceLossPoints: overtimeLossPoints,
+    playerA: nameOf(pA?.id, 'A galera'),
+    playerB: nameOf(pB?.id, 'um desafiante'),
+    leader: nameOf(leaderRow?.playerId, nameOf(pA?.id, 'o líder')),
+    mostActive: nameOf(mostActiveRow?.playerId, nameOf(pB?.id, 'um viciado na mesa')),
+  };
+
+  const count = RESENHA_PACK.length;
+  const start = count > 0 ? Math.abs(seed) % count : 0;
+  const rotated = [...RESENHA_PACK.slice(start), ...RESENHA_PACK.slice(0, start)];
+
+  const roleFocus = (role) => {
+    if (role === 'leader') return leaderRow?.playerId ?? pA?.id ?? null;
+    if (role === 'mostActive') return mostActiveRow?.playerId ?? pB?.id ?? null;
+    if (role === 'playerA') return pA?.id ?? null;
+    if (role === 'playerB') return pB?.id ?? null;
+    return null;
+  };
+
+  return rotated.map((entry, idx) => ({
+    id: `${prefix}-${entry.key}`,
+    category: entry.category,
+    emoji: entry.emoji,
+    tone: entry.tone,
+    headline: entry.headline,
+    text: entry.buildText(ctx),
+    focusPlayerId: roleFocus(entry.focusRole),
+    priority: 69 - idx * 0.5,
+    isResenha: true,
+  }));
+}
+
 function interleaveByCategory(facts) {
   const ordered = [];
   const remaining = [...facts];
@@ -117,8 +479,8 @@ export function generateChampionshipFacts(state) {
 
   if (matches.length === 0) {
     const target = settings.pointsToWin || 7;
-    return [
-      ...challengeFacts,
+    const starterFacts = [
+      ...challengeFacts.map((item) => ({ ...item, priority: 125 })),
       {
         id: 'starter-ready',
         category: 'MESA PRONTA',
@@ -127,7 +489,7 @@ export function generateChampionshipFacts(state) {
         headline: 'Mesa liberada!',
         text: `${activePlayers.length} jogadores inscritos e 0 desculpas registradas até agora.`,
         focusPlayerId: activePlayers[0]?.id ?? null,
-        priority: 100,
+        priority: 120,
       },
       {
         id: 'starter-shutout',
@@ -145,7 +507,7 @@ export function generateChampionshipFacts(state) {
         emoji: '🔥',
         tone: 'epic',
         headline: 'Vai a 2 na mesa?',
-        text: 'Placares gigantes tipo 15×13 ficam eternizados aqui nos flash cards.',
+        text: 'Placares gigantes tipo 15×13 ficam eternizados aqui nos flash cards e rendem +2 pts ao derrotado.',
         focusPlayerId: null,
         priority: 85,
       },
@@ -160,6 +522,15 @@ export function generateChampionshipFacts(state) {
         priority: 80,
       },
     ];
+    const resenhas = buildResenhaFacts({
+      settings,
+      players,
+      standings,
+      friendlyNames,
+      seed: activePlayers.length,
+      prefix: 'resenha-s0',
+    });
+    return [...starterFacts, ...resenhas];
   }
 
   const facts = [...challengeFacts];
@@ -213,6 +584,43 @@ export function generateChampionshipFacts(state) {
         text: `Alô borracharia! ${name} já levou ${count} pneus (jogos zerados) no campeonato.`,
         focusPlayerId: playerId,
         priority: 92,
+      });
+    }
+  }
+
+  // 1b. "7×1" (almost shutout - 1 point scored!)
+  const sevenOnes = resolvedList.filter((item) => item.wScore === settings.pointsToWin && item.lScore === 1);
+  if (sevenOnes[0]) {
+    const s = sevenOnes[0];
+    facts.push({
+      id: `seven-one-${s.match.id}`,
+      category: 'GOL DE HONRA',
+      emoji: '🇩🇪',
+      tone: 'roast',
+      headline: `${s.wScore}×1 na mesa`,
+      text: `Quase pneu! Em ${s.date}, ${s.loser} fez o ponto de honra no ${s.wScore}×1 contra ${s.winner}.`,
+      focusPlayerId: s.loserId,
+      priority: 91,
+    });
+  }
+
+  // 1c. Factory of shutouts (winner applying >= 2 shutouts)
+  const shutoutWinsByPlayer = new Map();
+  for (const s of shutouts) {
+    shutoutWinsByPlayer.set(s.winnerId, (shutoutWinsByPlayer.get(s.winnerId) || 0) + 1);
+  }
+  for (const [playerId, count] of shutoutWinsByPlayer.entries()) {
+    if (count >= 2) {
+      const name = friendlyNames.get(playerId) || 'Jogador';
+      facts.push({
+        id: `shutout-maker-${playerId}`,
+        category: 'FÁBRICA DE PNEUS',
+        emoji: '🏭',
+        tone: 'streak',
+        headline: `${count}× aplicou ${settings.pointsToWin}×0`,
+        text: `Passando o rolo! ${name} já distribuiu ${count} jogos zerados nos adversários.`,
+        focusPlayerId: playerId,
+        priority: 91,
       });
     }
   }
@@ -476,6 +884,157 @@ export function generateChampionshipFacts(state) {
     });
   }
 
+  // 7. Extra dynamic resenha situations from championship history
+  const deuceScoreLabel = `${(settings.pointsToWin || 7) - 1}×${(settings.pointsToWin || 7) - 1}+`;
+  const deuceBattlesByPlayer = new Map();
+  for (const item of resolvedList) {
+    if (isDeuceMatch(item.wScore, item.lScore, settings)) {
+      deuceBattlesByPlayer.set(item.winnerId, (deuceBattlesByPlayer.get(item.winnerId) || 0) + 1);
+      deuceBattlesByPlayer.set(item.loserId, (deuceBattlesByPlayer.get(item.loserId) || 0) + 1);
+    }
+  }
+  const [ironPlayerEntry] = [...deuceBattlesByPlayer.entries()].sort((a, b) => b[1] - a[1]);
+  if (ironPlayerEntry && ironPlayerEntry[1] >= 2) {
+    const [pId, cnt] = ironPlayerEntry;
+    const name = friendlyNames.get(pId) || 'Jogador';
+    facts.push({
+      id: `deuce-king-${pId}`,
+      category: 'CORAÇÃO DE AÇO',
+      emoji: '🫀',
+      tone: 'epic',
+      headline: `${cnt} batalhas no ${deuceScoreLabel}`,
+      text: `Haja fôlego! ${name} já encarou ${cnt} decisões no ${deuceScoreLabel} — nunca entrega fácil!`,
+      focusPlayerId: pId,
+      priority: 84,
+    });
+  }
+
+  // Same-day revenge split
+  const dayPairs = new Map();
+  for (const item of chronological.map((m) => ({ match: m, ...resolveMatchParticipants(m, playersById, friendlyNames) }))) {
+    const low = Math.min(item.winnerId, item.loserId);
+    const high = Math.max(item.winnerId, item.loserId);
+    const dayKey = `${item.date}|${low}:${high}`;
+    if (!dayPairs.has(dayKey)) {
+      dayPairs.set(dayKey, { date: item.date, low, high, winners: new Set() });
+    }
+    dayPairs.get(dayKey).winners.add(item.winnerId);
+  }
+  const splitSameDay = [...dayPairs.values()].find((d) => d.winners.size === 2);
+  if (splitSameDay) {
+    const n1 = friendlyNames.get(splitSameDay.low) || 'Jogador 1';
+    const n2 = friendlyNames.get(splitSameDay.high) || 'Jogador 2';
+    facts.push({
+      id: `same-day-split-${splitSameDay.date}-${splitSameDay.low}`,
+      category: 'TROCO NA HORA',
+      emoji: '🔁',
+      tone: 'rivalry',
+      headline: `Dividido em ${splitSameDay.date}`,
+      text: `Ninguém saiu por baixo! Em ${splitSameDay.date}, ${n1} e ${n2} venceram uma partida pra cada lado.`,
+      focusPlayerId: splitSameDay.low,
+      priority: 85,
+    });
+  }
+
+  // Close title race (#1 vs #2 separated by <= 3 pts)
+  if (withGames.length >= 2 && matches.length >= 3) {
+    const first = withGames[0];
+    const second = withGames[1];
+    if (first.championshipPoints - second.championshipPoints <= 3) {
+      facts.push({
+        id: `tight-top-${first.playerId}-${second.playerId}`,
+        category: 'BRIGA NO TOPO',
+        emoji: '🏎️',
+        tone: 'rivalry',
+        headline: 'Colados na ponta!',
+        text: `Disputa ponto a ponto: ${friendlyNames.get(first.playerId)} (${first.championshipPoints} pts) e ${friendlyNames.get(second.playerId)} (${second.championshipPoints} pts) lideram colados!`,
+        focusPlayerId: second.playerId,
+        priority: 86,
+      });
+    }
+  }
+
+  // Best defense (lowest avg conceded among >= 3 matches)
+  const [wallPlayer] = [...withGames]
+    .filter((s) => s.played >= 3)
+    .map((s) => ({ ...s, avgConceded: s.pointsAgainst / s.played }))
+    .sort((a, b) => a.avgConceded - b.avgConceded);
+  if (wallPlayer) {
+    const name = friendlyNames.get(wallPlayer.playerId) || wallPlayer.name;
+    facts.push({
+      id: `wall-${wallPlayer.playerId}`,
+      category: 'PAREDÃO DA MESA',
+      emoji: '🧱',
+      tone: 'stats',
+      headline: `${wallPlayer.avgConceded.toFixed(1)} pts sofridos/jogo`,
+      text: `Parede na recepção! ${name} sofre em média apenas ${wallPlayer.avgConceded.toFixed(1)} pontos por partida.`,
+      focusPlayerId: wallPlayer.playerId,
+      priority: 74,
+    });
+  }
+
+  // Player hunting first win
+  const [winless] = [...withGames].filter((s) => s.played >= 2 && s.wins === 0).sort((a, b) => b.played - a.played);
+  if (winless) {
+    const name = friendlyNames.get(winless.playerId) || winless.name;
+    facts.push({
+      id: `hunting-win-${winless.playerId}`,
+      category: 'ESQUENTANDO A RAQUETE',
+      emoji: '💪',
+      tone: 'news',
+      headline: `${winless.played} jogos na luta`,
+      text: `A primeira vitória tá amadurecendo! ${name} já somou pontos jogando ${winless.played}x e segue na caça.`,
+      focusPlayerId: winless.playerId,
+      priority: 73,
+    });
+  }
+
+  // Missing active player when league is rolling
+  const playedIds = new Set(withGames.map((s) => s.playerId));
+  const [absentPlayer] = activePlayers.filter((p) => !playedIds.has(p.id));
+  if (absentPlayer && matches.length >= 4) {
+    const name = friendlyNames.get(absentPlayer.id) || absentPlayer.name;
+    facts.push({
+      id: `absent-${absentPlayer.id}`,
+      category: 'CADÊ VOCÊ?',
+      emoji: '🕵️',
+      tone: 'roast',
+      headline: 'Raquete esperando',
+      text: `Procura-se na mesa: ${name} ainda não estreou no placar. Tá escondendo o jogo?`,
+      focusPlayerId: absentPlayer.id,
+      priority: 71,
+    });
+  }
+
+  // Hot bet challenge
+  const [hotBetChallenge] = [...openChallenges]
+    .filter((c) => (c.betsCount1 || 0) + (c.betsCount2 || 0) >= 2)
+    .sort((a, b) => (b.betsCount1 + b.betsCount2) - (a.betsCount1 + a.betsCount2));
+  if (hotBetChallenge) {
+    const totalBets = (hotBetChallenge.betsCount1 || 0) + (hotBetChallenge.betsCount2 || 0);
+    facts.push({
+      id: `hot-bet-${hotBetChallenge.id}`,
+      category: 'BOLÃO FERVENDO',
+      emoji: '🎯',
+      tone: 'rivalry',
+      headline: `${totalBets} palpites na mesa`,
+      text: `Pressão da torcida! Já são ${totalBets} palpites da galera em ${friendlyNames.get(hotBetChallenge.challengerId) || 'Desafiante'} × ${friendlyNames.get(hotBetChallenge.challengedId) || 'Desafiado'}.`,
+      focusPlayerId: hotBetChallenge.challengedId,
+      priority: 93,
+    });
+  }
+
+  // 8. Append full 32-item resenha pack deterministically rotated by league activity
+  const resenhas = buildResenhaFacts({
+    settings,
+    players,
+    standings,
+    friendlyNames,
+    seed: matches.length * 7 + openChallenges.length * 3,
+    prefix: 'resenha-x1',
+  });
+  facts.push(...resenhas);
+
   const ranked = facts.sort((a, b) => b.priority - a.priority);
   return interleaveByCategory(ranked);
 }
@@ -501,7 +1060,7 @@ export function generateDoublesFacts(state) {
   };
 
   if (doublesMatches.length === 0) {
-    return [
+    const starterDoubles = [
       {
         id: 'doubles-starter-ready',
         category: 'MODO DUPLA',
@@ -510,7 +1069,7 @@ export function generateDoublesFacts(state) {
         headline: 'Duplas na hora!',
         text: 'Chegou na mesa? Monte as duplas por ordem de chegada e acompanhe a química.',
         focusPlayerId: null,
-        priority: 100,
+        priority: 120,
       },
       {
         id: 'doubles-starter-chem',
@@ -523,6 +1082,15 @@ export function generateDoublesFacts(state) {
         priority: 90,
       },
     ];
+    const resenhas = buildResenhaFacts({
+      settings,
+      players,
+      standings: doublesStandings,
+      friendlyNames,
+      seed: players.length * 3,
+      prefix: 'resenha-d0',
+    });
+    return [...starterDoubles, ...resenhas];
   }
 
   const facts = [];
@@ -669,14 +1237,78 @@ export function generateDoublesFacts(state) {
     });
   }
 
+  // 6. Coringa & Parceria fixa nas duplas + Pack de resenha
+  const [joker] = [...doublesStandings]
+    .filter((s) => (s.partnerCount || 0) >= 3)
+    .sort((a, b) => b.partnerCount - a.partnerCount);
+  if (joker) {
+    const name = friendlyNames.get(joker.playerId) || joker.name;
+    facts.push({
+      id: `d-joker-${joker.playerId}`,
+      category: 'CORINGA DAS DUPLAS',
+      emoji: '🃏',
+      tone: 'stats',
+      headline: `${joker.partnerCount} parceiros diferentes`,
+      text: `${name} já jogou com ${joker.partnerCount} parceiros diferentes — se adapta com todo mundo!`,
+      focusPlayerId: joker.playerId,
+      priority: 87,
+    });
+  }
+
+  const [mostPlayedTeam] = [...doublesTeams].filter((t) => t.played >= 3).sort((a, b) => b.played - a.played);
+  if (mostPlayedTeam) {
+    facts.push({
+      id: `d-marathon-${mostPlayedTeam.teamKey}`,
+      category: 'DUPLA DE FERRO',
+      emoji: '🛡️',
+      tone: 'stats',
+      headline: `${mostPlayedTeam.played} jogos juntos`,
+      text: `Parceria frequente! ${teamLabel(mostPlayedTeam.player1Id, mostPlayedTeam.player2Id)} já jogaram ${mostPlayedTeam.played} partidas juntos (${mostPlayedTeam.wins}V - ${mostPlayedTeam.losses}D).`,
+      focusTeamKey: mostPlayedTeam.teamKey,
+      priority: 86,
+    });
+  }
+
+  const doublesResenhas = buildResenhaFacts({
+    settings,
+    players,
+    standings: doublesStandings,
+    friendlyNames,
+    seed: doublesMatches.length * 7 + doublesTeams.length,
+    prefix: 'resenha-d',
+  });
+  facts.push(...doublesResenhas);
+
   return interleaveByCategory(facts.sort((a, b) => b.priority - a.priority));
 }
 
 /**
  * Compact headline list formatted for the continuous horizontal marquee ticker.
+ * Anchors top real highlights and gradually rotates the remaining pack window via `offset`.
  */
-export function buildMarqueeHeadlines(facts = []) {
-  return facts.slice(0, 8).map((fact) => ({
+export function buildMarqueeHeadlines(facts = [], { maxItems = 8, offset = 0 } = {}) {
+  if (facts.length <= maxItems) {
+    return facts.map((fact) => ({
+      id: fact.id,
+      emoji: fact.emoji,
+      text: fact.text,
+      focusPlayerId: fact.focusPlayerId,
+      focusTeamKey: fact.focusTeamKey,
+    }));
+  }
+
+  const anchorCount = Math.min(2, maxItems);
+  const anchors = facts.slice(0, anchorCount);
+  const rotatingPool = facts.slice(anchorCount);
+  const sliceNeed = maxItems - anchorCount;
+  const start = rotatingPool.length > 0 ? Math.abs(offset) % rotatingPool.length : 0;
+
+  const picked = [];
+  for (let i = 0; i < Math.min(sliceNeed, rotatingPool.length); i += 1) {
+    picked.push(rotatingPool[(start + i) % rotatingPool.length]);
+  }
+
+  return [...anchors, ...picked].map((fact) => ({
     id: fact.id,
     emoji: fact.emoji,
     text: fact.text,
