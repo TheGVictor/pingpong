@@ -271,7 +271,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     if (!raw) return { ...DEFAULT_SETTINGS };
     try {
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      const merged = { ...DEFAULT_SETTINGS, ...parsed };
+      if (merged.championshipName === 'Campeonato de Ping Pong') {
+        merged.championshipName = DEFAULT_SETTINGS.championshipName;
+      }
+      return merged;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
@@ -338,6 +342,77 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return { player: getPlayerById(info.lastInsertRowid) };
   }
 
+  function getPhotoHistoryMap() {
+    const raw = getSetting('player_photo_history');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function recordPlayerPhotoHistory(playerId, photoUrl, addedBy = null) {
+    if (!photoUrl) return;
+    const map = { ...getPhotoHistoryMap() };
+    const key = String(playerId);
+    const list = Array.isArray(map[key]) ? [...map[key]] : [];
+    const existingIdx = list.findIndex((h) => h.photoUrl === photoUrl);
+    if (existingIdx !== -1) {
+      const [existing] = list.splice(existingIdx, 1);
+      list.unshift({
+        ...existing,
+        addedByUserId: addedBy?.userId ?? existing.addedByUserId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : existing.addedByName || '',
+        createdAt: new Date().toISOString(),
+      });
+    } else {
+      list.unshift({
+        id: `ph_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        photoUrl,
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    map[key] = list.slice(0, 10);
+    setSetting('player_photo_history', JSON.stringify(map));
+  }
+
+  function deletePlayerPhoto(playerId, photoId) {
+    const player = getPlayerById(playerId);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+    const map = { ...getPhotoHistoryMap() };
+    const key = String(player.id);
+    const list = Array.isArray(map[key]) ? [...map[key]] : [];
+
+    let removedPhotoUrl = '';
+    if (photoId === `legacy_${player.id}`) {
+      removedPhotoUrl = player.photoUrl || '';
+    } else {
+      const idx = list.findIndex((h) => String(h.id) === String(photoId));
+      if (idx === -1) {
+        return { error: 'Foto não encontrada no histórico.', status: 404 };
+      }
+      removedPhotoUrl = list[idx].photoUrl;
+      list.splice(idx, 1);
+      map[key] = list;
+      setSetting('player_photo_history', JSON.stringify(map));
+    }
+
+    let nextPhotoUrl = player.photoUrl || '';
+    if (nextPhotoUrl === removedPhotoUrl) {
+      nextPhotoUrl = list[0]?.photoUrl || '';
+      db.prepare('UPDATE players SET photo_url = ? WHERE id = ?').run(nextPhotoUrl, player.id);
+    }
+
+    bumpRevision();
+    return { player: getPlayerById(player.id), deletedPhotoId: photoId };
+  }
+
   function updatePlayer(id, patch) {
     const player = getPlayerById(id);
     if (!player) {
@@ -375,6 +450,10 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     db.prepare(
       'UPDATE players SET name = ?, nickname = ?, color = ?, photo_url = ?, active = ? WHERE id = ?',
     ).run(nextName, nextNickname, nextColor, nextPhotoUrl, nextActive, player.id);
+
+    if (patch.photoUrl !== undefined && nextPhotoUrl) {
+      recordPlayerPhotoHistory(player.id, nextPhotoUrl, patch.addedBy || null);
+    }
 
     bumpRevision();
     return { player: getPlayerById(player.id) };
@@ -1088,6 +1167,8 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     createPlayer,
     updatePlayer,
     deletePlayer,
+    getPhotoHistory: getPhotoHistoryMap,
+    deletePlayerPhoto,
     listMatches,
     getMatchById,
     createMatch,

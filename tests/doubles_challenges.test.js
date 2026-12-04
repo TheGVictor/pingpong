@@ -232,6 +232,34 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     );
     assert.equal(delDRes.status, 200);
     assert.equal(delDRes.body.state.doublesMatches.length, 0);
+
+    // Player photo history tracks uploader and allows deleting a specific photo
+    const pPhoto1 = await apiFetch(ctx.baseUrl, '/api/players/1', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ photoUrl: 'https://example.com/foto1.jpg' }),
+    });
+    assert.equal(pPhoto1.status, 200);
+    const pPhoto2 = await apiFetch(ctx.baseUrl, '/api/players/1', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ photoUrl: 'https://example.com/foto2.jpg' }),
+    });
+    assert.equal(pPhoto2.status, 200);
+    const p1After = pPhoto2.body.state.players.find((p) => p.id === 1);
+    assert.equal(p1After.photoUrl, 'https://example.com/foto2.jpg');
+    assert.equal(p1After.photoHistory.length, 2);
+    assert.equal(p1After.photoHistory[0].addedByName, 'Gabriel Sancinetti');
+
+    const delPhotoRes = await apiFetch(
+      ctx.baseUrl,
+      `/api/players/1/photos/${encodeURIComponent(p1After.photoHistory[0].id)}`,
+      { method: 'DELETE', headers },
+    );
+    assert.equal(delPhotoRes.status, 200);
+    const p1AfterDel = delPhotoRes.body.state.players.find((p) => p.id === 1);
+    assert.equal(p1AfterDel.photoUrl, 'https://example.com/foto1.jpg');
+    assert.equal(p1AfterDel.photoHistory.length, 1);
   } finally {
     await ctx.close();
   }

@@ -129,6 +129,13 @@ export const api = {
       ? browserStore.deletePlayer(id)
       : requestJson(`/api/players/${id}`, { method: 'DELETE' }),
 
+  deletePlayerPhoto: (playerId, photoId) =>
+    useBrowserFallback
+      ? browserStore.deletePlayerPhoto(playerId, photoId)
+      : requestJson(`/api/players/${playerId}/photos/${encodeURIComponent(photoId)}`, {
+          method: 'DELETE',
+        }),
+
   createMatch: (payload) =>
     useBrowserFallback
       ? browserStore.createMatch(payload)

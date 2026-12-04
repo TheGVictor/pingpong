@@ -56,7 +56,7 @@ function createMockPostgrestServer() {
           pointsToWin: 7,
           pointsPerWin: 3,
           winByTwo: false,
-          championshipName: 'Campeonato de Ping Pong',
+          championshipName: 'WTT - Senac World',
         },
         updated_at: '2026-12-02T16:40:00Z',
       },

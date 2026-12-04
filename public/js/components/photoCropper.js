@@ -1,4 +1,9 @@
-import { escapeHtml, renderAvatar } from '../format.js';
+import {
+  escapeHtml,
+  formatAddedTimestamp,
+  getFirstName,
+  renderAvatar,
+} from '../format.js';
 import { createModalHost } from './modalHost.js';
 
 const CROP_VIEW_SIZE = 260;
@@ -332,39 +337,107 @@ export function openPhotoViewerModal({
   modalRoot,
   player,
   subtitle = '',
+  initialIndex = 0,
   onSavePhoto,
+  onDeletePhoto,
   onOpenHistory,
   onToast,
 }) {
   if (!player) return;
 
-  const hasPhoto = Boolean(player.photoUrl);
-  const { close } = createModalHost(
-    modalRoot,
-    player.name,
-    `
+  let currentPlayer = player;
+
+  const buildEntries = (pl) => {
+    const hist = Array.isArray(pl.photoHistory) ? [...pl.photoHistory] : [];
+    if (pl.photoUrl && !hist.some((h) => h.photoUrl === pl.photoUrl)) {
+      hist.unshift({
+        id: `legacy_${pl.id}`,
+        photoUrl: pl.photoUrl,
+        addedByName: '',
+        createdAt: '',
+      });
+    }
+    if (pl.photoUrl) {
+      const curIdx = hist.findIndex((h) => h.photoUrl === pl.photoUrl);
+      if (curIdx > 0) {
+        const [cur] = hist.splice(curIdx, 1);
+        hist.unshift(cur);
+      }
+    }
+    return hist;
+  };
+
+  let entries = buildEntries(currentPlayer);
+  let activeIdx =
+    entries.length > 0 ? Math.max(0, Math.min(entries.length - 1, Number(initialIndex) || 0)) : 0;
+
+  const renderContent = () => {
+    const entry = entries[activeIdx] || null;
+    const hasPhoto = Boolean(entry?.photoUrl);
+    const total = entries.length;
+    const isCurrentActive = Boolean(entry && entry.photoUrl === currentPlayer.photoUrl);
+
+    let attributionLine = '';
+    if (entry) {
+      const by = entry.addedByName ? getFirstName(entry.addedByName) : '';
+      const when = entry.createdAt ? formatAddedTimestamp(entry.createdAt) : '';
+      if (by && when) {
+        attributionLine = `📷 Trocada por ${by}, ${when}`;
+      } else if (by) {
+        attributionLine = `📷 Trocada por ${by}`;
+      } else if (when) {
+        attributionLine = `📷 Enviada ${when}`;
+      } else {
+        attributionLine = isCurrentActive ? '📷 Foto atual do perfil' : '📷 Foto anterior';
+      }
+    }
+
+    return `
       <div class="photo-viewer-stage">
+        <div class="photo-viewer-carousel">
+          ${
+            total > 1
+              ? `<button type="button" id="viewer-prev-btn" class="photo-nav-btn" aria-label="Foto anterior" title="Foto anterior">‹</button>`
+              : ''
+          }
+          ${
+            hasPhoto
+              ? `<img src="${escapeHtml(entry.photoUrl)}" alt="Foto de ${escapeHtml(currentPlayer.name)}" class="photo-viewer-img" />`
+              : `<div class="photo-viewer-empty">
+                   ${renderAvatar(currentPlayer, 'avatar-jumbo')}
+                   <span class="photo-viewer-empty-text">Sem foto cadastrada ainda</span>
+                 </div>`
+          }
+          ${
+            total > 1
+              ? `<button type="button" id="viewer-next-btn" class="photo-nav-btn" aria-label="Próxima foto" title="Próxima foto">›</button>`
+              : ''
+          }
+        </div>
         ${
-          hasPhoto
-            ? `<img src="${escapeHtml(player.photoUrl)}" alt="Foto de ${escapeHtml(player.name)}" class="photo-viewer-img" />`
-            : `<div class="photo-viewer-empty">
-                 ${renderAvatar(player, 'avatar-jumbo')}
-                 <span class="photo-viewer-empty-text">Sem foto cadastrada ainda</span>
-               </div>`
+          total > 1
+            ? `<div class="photo-viewer-counter tabular">${activeIdx + 1} / ${total} ${isCurrentActive ? '• Atual' : ''}</div>`
+            : ''
         }
+        ${attributionLine ? `<div class="photo-viewer-attribution">${escapeHtml(attributionLine)}</div>` : ''}
         ${subtitle ? `<div class="photo-viewer-sub">${escapeHtml(subtitle)}</div>` : ''}
       </div>
 
       <div class="photo-viewer-actions">
         <label for="viewer-photo-file" class="btn btn-sm btn-primary">
-          📷 ${hasPhoto ? 'Trocar foto' : 'Adicionar foto'}
+          📷 ${currentPlayer.photoUrl ? 'Trocar foto' : 'Adicionar foto'}
         </label>
         <input type="file" id="viewer-photo-file" accept="image/*" hidden />
+        ${
+          hasPhoto && !isCurrentActive
+            ? `<button type="button" id="viewer-use-btn" class="btn btn-sm btn-accent">Usar esta foto</button>`
+            : ''
+        }
         ${
           hasPhoto
             ? `
               <button type="button" id="viewer-resize-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
-              <button type="button" id="viewer-remove-btn" class="btn btn-sm btn-danger-outline">Remover</button>
+              <button type="button" id="viewer-remove-btn" class="btn btn-sm btn-danger-outline">Excluir</button>
             `
             : ''
         }
@@ -375,49 +448,103 @@ export function openPhotoViewerModal({
           ? `<button type="button" id="viewer-open-history-btn" class="btn btn-secondary" style="width:100%;">Ver Perfil e Histórico de Jogos</button>`
           : ''
       }
-    `,
-  );
+    `;
+  };
 
-  const fileInput = modalRoot.querySelector('#viewer-photo-file');
-  const resizeBtn = modalRoot.querySelector('#viewer-resize-btn');
-  const removeBtn = modalRoot.querySelector('#viewer-remove-btn');
-  const historyBtn = modalRoot.querySelector('#viewer-open-history-btn');
+  const { close } = createModalHost(modalRoot, currentPlayer.name, renderContent());
 
-  const launchCropper = (source) => {
-    openPhotoCropModal({
-      modalRoot,
-      source,
-      onToast,
-      onConfirm: async (croppedDataUrl) => {
-        await onSavePhoto?.(croppedDataUrl);
-      },
+  const wireEvents = () => {
+    const fileInput = modalRoot.querySelector('#viewer-photo-file');
+    const resizeBtn = modalRoot.querySelector('#viewer-resize-btn');
+    const removeBtn = modalRoot.querySelector('#viewer-remove-btn');
+    const useBtn = modalRoot.querySelector('#viewer-use-btn');
+    const prevBtn = modalRoot.querySelector('#viewer-prev-btn');
+    const nextBtn = modalRoot.querySelector('#viewer-next-btn');
+    const historyBtn = modalRoot.querySelector('#viewer-open-history-btn');
+
+    const launchCropper = (source) => {
+      openPhotoCropModal({
+        modalRoot,
+        source,
+        onToast,
+        onConfirm: async (croppedDataUrl) => {
+          await onSavePhoto?.(croppedDataUrl);
+        },
+      });
+    };
+
+    prevBtn?.addEventListener('click', () => {
+      if (entries.length <= 1) return;
+      activeIdx = (activeIdx - 1 + entries.length) % entries.length;
+      repaint();
+    });
+
+    nextBtn?.addEventListener('click', () => {
+      if (entries.length <= 1) return;
+      activeIdx = (activeIdx + 1) % entries.length;
+      repaint();
+    });
+
+    fileInput?.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      launchCropper(file);
+    });
+
+    resizeBtn?.addEventListener('click', () => {
+      const entry = entries[activeIdx];
+      if (entry?.photoUrl) launchCropper(entry.photoUrl);
+    });
+
+    useBtn?.addEventListener('click', async () => {
+      const entry = entries[activeIdx];
+      if (!entry?.photoUrl || useBtn.disabled) return;
+      useBtn.disabled = true;
+      try {
+        await onSavePhoto?.(entry.photoUrl);
+        close();
+      } finally {
+        useBtn.disabled = false;
+      }
+    });
+
+    removeBtn?.addEventListener('click', async () => {
+      const entry = entries[activeIdx];
+      if (!entry || removeBtn.disabled) return;
+      removeBtn.disabled = true;
+      try {
+        if (onDeletePhoto && entry.id) {
+          const updatedPlayer = await onDeletePhoto(entry.id);
+          if (updatedPlayer) {
+            currentPlayer = updatedPlayer;
+            entries = buildEntries(currentPlayer);
+            if (activeIdx >= entries.length) activeIdx = Math.max(0, entries.length - 1);
+            repaint();
+            return;
+          }
+        } else {
+          await onSavePhoto?.('');
+        }
+        close();
+      } finally {
+        removeBtn.disabled = false;
+      }
+    });
+
+    historyBtn?.addEventListener('click', () => {
+      close();
+      onOpenHistory();
     });
   };
 
-  fileInput?.addEventListener('change', () => {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
-    if (!file) return;
-    launchCropper(file);
-  });
-
-  resizeBtn?.addEventListener('click', () => {
-    if (player.photoUrl) launchCropper(player.photoUrl);
-  });
-
-  removeBtn?.addEventListener('click', async () => {
-    if (removeBtn.disabled) return;
-    removeBtn.disabled = true;
-    try {
-      await onSavePhoto?.('');
-      close();
-    } finally {
-      removeBtn.disabled = false;
+  const repaint = () => {
+    const bodyEl = modalRoot.querySelector('.modal-body');
+    if (bodyEl) {
+      bodyEl.innerHTML = renderContent();
+      wireEvents();
     }
-  });
+  };
 
-  historyBtn?.addEventListener('click', () => {
-    close();
-    onOpenHistory();
-  });
+  wireEvents();
 }

@@ -65,14 +65,16 @@ export function createBrowserStore() {
   }
 
   async function buildState() {
-    const [settings, players, matches, doublesMatches, challenges, teamNames] = await Promise.all([
-      repo.getSettings(),
-      repo.listPlayers(),
-      repo.listMatches(),
-      repo.listDoublesMatches(),
-      repo.listChallenges(),
-      repo.getTeamNames(),
-    ]);
+    const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory] =
+      await Promise.all([
+        repo.getSettings(),
+        repo.listPlayers(),
+        repo.listMatches(),
+        repo.listDoublesMatches(),
+        repo.listChallenges(),
+        repo.getTeamNames(),
+        repo.getPhotoHistory(),
+      ]);
     return buildChampionshipSnapshot({
       settings,
       players,
@@ -80,6 +82,7 @@ export function createBrowserStore() {
       doublesMatches,
       challenges,
       teamNames,
+      photoHistory,
       storageMode: 'browser',
     });
   }
@@ -269,8 +272,18 @@ export function createBrowserStore() {
       return { player: result.player, state: await buildState() };
     },
     async updatePlayer(id, payload) {
-      const result = assertOk(await repo.updatePlayer(id, payload));
+      const me = await getAuthMe();
+      const result = assertOk(
+        await repo.updatePlayer(id, {
+          ...payload,
+          addedBy: me.user ? { userId: me.user.id, name: me.user.name } : null,
+        }),
+      );
       return { player: result.player, state: await buildState() };
+    },
+    async deletePlayerPhoto(playerId, photoId) {
+      const result = assertOk(await repo.deletePlayerPhoto(playerId, photoId));
+      return { ...result, state: await buildState() };
     },
     async deletePlayer(id) {
       const result = assertOk(await repo.deletePlayer(id));

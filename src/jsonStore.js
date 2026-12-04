@@ -38,6 +38,7 @@ function createSeedDocument() {
     matches: [],
     doublesMatches: [],
     teamNames: {},
+    photoHistory: {},
     challenges: [],
     users: [],
   };
@@ -73,6 +74,12 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
           existing.teamNames && typeof existing.teamNames === 'object' && !Array.isArray(existing.teamNames)
             ? existing.teamNames
             : {},
+        photoHistory:
+          existing.photoHistory &&
+          typeof existing.photoHistory === 'object' &&
+          !Array.isArray(existing.photoHistory)
+            ? existing.photoHistory
+            : {},
         challenges,
         users: Array.isArray(existing.users) ? existing.users : [],
       };
@@ -97,7 +104,11 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
 
     async getSettings() {
       const doc = await ensureDoc();
-      return { ...DEFAULT_SETTINGS, ...doc.settings };
+      const merged = { ...DEFAULT_SETTINGS, ...doc.settings };
+      if (merged.championshipName === 'Campeonato de Ping Pong') {
+        merged.championshipName = DEFAULT_SETTINGS.championshipName;
+      }
+      return merged;
     },
 
     async updateSettings(patch) {
@@ -191,8 +202,66 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         player.active = Boolean(patch.active);
       }
 
+      if (patch.photoUrl !== undefined && player.photoUrl) {
+        const key = String(player.id);
+        const list = Array.isArray(doc.photoHistory[key]) ? [...doc.photoHistory[key]] : [];
+        const existingIdx = list.findIndex((h) => h.photoUrl === player.photoUrl);
+        if (existingIdx !== -1) {
+          const [existing] = list.splice(existingIdx, 1);
+          list.unshift({
+            ...existing,
+            addedByUserId: patch.addedBy?.userId ?? existing.addedByUserId ?? null,
+            addedByName: patch.addedBy?.name
+              ? normalizeName(patch.addedBy.name)
+              : existing.addedByName || '',
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          list.unshift({
+            id: `ph_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            photoUrl: player.photoUrl,
+            addedByUserId: patch.addedBy?.userId ?? null,
+            addedByName: patch.addedBy?.name ? normalizeName(patch.addedBy.name) : '',
+            createdAt: new Date().toISOString(),
+          });
+        }
+        doc.photoHistory[key] = list.slice(0, 10);
+      }
+
       await save(doc);
       return { player };
+    },
+
+    async getPhotoHistory() {
+      const doc = await ensureDoc();
+      return { ...(doc.photoHistory || {}) };
+    },
+
+    async deletePlayerPhoto(playerId, photoId) {
+      const doc = await ensureDoc();
+      const player = doc.players.find((p) => p.id === Number(playerId));
+      if (!player) {
+        return { error: 'Jogador não encontrado.', status: 404 };
+      }
+      const key = String(player.id);
+      const list = Array.isArray(doc.photoHistory[key]) ? [...doc.photoHistory[key]] : [];
+      let removedPhotoUrl = '';
+      if (photoId === `legacy_${player.id}`) {
+        removedPhotoUrl = player.photoUrl || '';
+      } else {
+        const idx = list.findIndex((h) => String(h.id) === String(photoId));
+        if (idx === -1) {
+          return { error: 'Foto não encontrada no histórico.', status: 404 };
+        }
+        removedPhotoUrl = list[idx].photoUrl;
+        list.splice(idx, 1);
+        doc.photoHistory[key] = list;
+      }
+      if ((player.photoUrl || '') === removedPhotoUrl) {
+        player.photoUrl = list[0]?.photoUrl || '';
+      }
+      await save(doc);
+      return { player, deletedPhotoId: photoId };
     },
 
     async deletePlayer(id) {

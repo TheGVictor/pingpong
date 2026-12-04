@@ -142,7 +142,7 @@ function parsePositiveId(segment) {
  * Assemble complete championship state snapshot for the frontend.
  */
 export async function buildStatePayload(db, options = {}) {
-  const [settings, players, matches, doublesMatches, challenges, teamNames, dbRevision] =
+  const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, dbRevision] =
     await Promise.all([
       db.getSettings(),
       db.listPlayers(),
@@ -150,6 +150,7 @@ export async function buildStatePayload(db, options = {}) {
       typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
       typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
       typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
+      typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
       Promise.resolve()
         .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
         .catch(() => null),
@@ -162,6 +163,7 @@ export async function buildStatePayload(db, options = {}) {
     doublesMatches,
     challenges,
     teamNames,
+    photoHistory,
     storageMode: db.storageMode || 'sqlite',
     revision: dbRevision || undefined,
   });
@@ -445,7 +447,10 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
         if (body.name !== undefined) playerPatch.name = nextName;
         if (Object.keys(playerPatch).length > 0) {
-          const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, playerPatch);
+          const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
+            ...playerPatch,
+            addedBy: { userId: updatedUser.id, name: updatedUser.name },
+          });
           if (!resPlayer.error) {
             syncedPlayerUpdated = true;
           }
@@ -535,7 +540,34 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname.startsWith('/api/players/')) {
-      const id = parsePositiveId(pathname.slice('/api/players/'.length));
+      const restPath = pathname.slice('/api/players/'.length);
+      const photosIdx = restPath.indexOf('/photos/');
+      if (photosIdx !== -1 && method === 'DELETE') {
+        const playerId = parsePositiveId(restPath.slice(0, photosIdx));
+        const photoId = decodeURIComponent(restPath.slice(photosIdx + '/photos/'.length));
+        if (!playerId || !photoId) {
+          sendJson(res, 400, { error: 'Parâmetros inválidos.' });
+          return true;
+        }
+        const authUser = await requireAuthenticatedUser(req, res, db);
+        if (!authUser) return true;
+        const result = await db.deletePlayerPhoto(playerId, photoId);
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error });
+          return true;
+        }
+        await sendMutationState(
+          res,
+          200,
+          { player: result.player, deletedPhotoId: result.deletedPhotoId },
+          db,
+          options,
+          'player:photo-deleted',
+        );
+        return true;
+      }
+
+      const id = parsePositiveId(restPath);
       if (!id) {
         sendJson(res, 400, { error: 'ID de jogador inválido.' });
         return true;
@@ -545,13 +577,18 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         const authUser = await requireAuthenticatedUser(req, res, db);
         if (!authUser) return true;
         const body = await readJsonBody(req);
-        const result = await db.updatePlayer(id, body);
+        const result = await db.updatePlayer(id, {
+          ...body,
+          addedBy: { userId: authUser.id, name: authUser.name },
+        });
         if (result.error) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
         if (authUser.linkedPlayerId === id && body.photoUrl !== undefined && typeof db.upsertUser === 'function') {
-          await db.upsertUser({ ...authUser, photoUrl: result.player.photoUrl }).catch(() => {});
+          await Promise.resolve()
+            .then(() => db.upsertUser({ ...authUser, photoUrl: result.player.photoUrl }))
+            .catch(() => {});
         }
         await sendMutationState(res, 200, { player: result.player }, db, options, 'player:updated');
         return true;

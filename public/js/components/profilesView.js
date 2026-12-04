@@ -4,6 +4,8 @@ export function renderProfilesView({
   container,
   state,
   currentUser = null,
+  photoPreviewIndexMap = null,
+  onStepPlayerPhoto,
   onOpenPlayerHistory,
   onExpandPlayerPhoto,
   onOpenNewPlayer,
@@ -51,23 +53,56 @@ export function renderProfilesView({
               const rank = stats?.rank ?? player.rank;
               const rankClass =
                 hasMatches && rank && rank <= 3 && player.active ? `pos-${rank}` : '';
+              const history = Array.isArray(player.photoHistory) ? player.photoHistory : [];
+              const totalPhotos = history.length;
+              const rawIdx = photoPreviewIndexMap?.get(player.id) ?? 0;
+              const photoIdx = totalPhotos > 0 ? ((rawIdx % totalPhotos) + totalPhotos) % totalPhotos : 0;
+              const displayPlayer =
+                totalPhotos > 0 && history[photoIdx]?.photoUrl
+                  ? { ...player, photoUrl: history[photoIdx].photoUrl }
+                  : player;
 
               return `
                 <div class="profile-card ${player.active ? '' : 'is-inactive'}">
-                  <button
-                    type="button"
-                    class="profile-avatar-wrap profile-avatar-btn"
-                    data-expand-photo="${player.id}"
-                    aria-label="Ampliar foto de ${escapeHtml(player.name)}"
-                    title="Ampliar foto"
-                  >
-                    ${renderAvatar(player, 'avatar-xl')}
+                  <div class="profile-avatar-col">
+                    <button
+                      type="button"
+                      class="profile-avatar-wrap profile-avatar-btn"
+                      data-expand-photo="${player.id}"
+                      aria-label="Ampliar foto de ${escapeHtml(player.name)}"
+                      title="Ampliar foto"
+                    >
+                      ${renderAvatar(displayPlayer, 'avatar-xl')}
+                      ${
+                        hasMatches && rank && player.active
+                          ? `<span class="profile-rank-badge ${rankClass} tabular">${rank}º</span>`
+                          : ''
+                      }
+                    </button>
                     ${
-                      hasMatches && rank && player.active
-                        ? `<span class="profile-rank-badge ${rankClass} tabular">${rank}º</span>`
+                      totalPhotos > 1
+                        ? `
+                          <div class="profile-avatar-nav" aria-label="Navegar fotos de ${escapeHtml(player.name)}">
+                            <button
+                              type="button"
+                              class="profile-photo-step"
+                              data-photo-prev="${player.id}"
+                              aria-label="Foto anterior"
+                              title="Foto anterior"
+                            >‹</button>
+                            <span class="profile-photo-count tabular">${photoIdx + 1}/${totalPhotos}</span>
+                            <button
+                              type="button"
+                              class="profile-photo-step"
+                              data-photo-next="${player.id}"
+                              aria-label="Próxima foto"
+                              title="Próxima foto"
+                            >›</button>
+                          </div>
+                        `
                         : ''
                     }
-                  </button>
+                  </div>
 
                   <button
                     type="button"
@@ -266,6 +301,20 @@ export function renderProfilesView({
   container.querySelectorAll('[data-expand-photo]').forEach((btn) => {
     btn.addEventListener('click', () => {
       onExpandPlayerPhoto?.(Number(btn.dataset.expandPhoto));
+    });
+  });
+
+  container.querySelectorAll('[data-photo-prev]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      onStepPlayerPhoto?.(Number(btn.dataset.photoPrev), -1);
+    });
+  });
+
+  container.querySelectorAll('[data-photo-next]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      onStepPlayerPhoto?.(Number(btn.dataset.photoNext), 1);
     });
   });
 }

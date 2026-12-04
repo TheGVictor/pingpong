@@ -372,7 +372,11 @@ export function createSupabaseStore({ url, key }) {
     if (!Array.isArray(rows) || rows.length === 0) {
       return { ...DEFAULT_SETTINGS };
     }
-    return { ...DEFAULT_SETTINGS, ...(rows[0].value || {}) };
+    const merged = { ...DEFAULT_SETTINGS, ...(rows[0].value || {}) };
+    if (merged.championshipName === 'Campeonato de Ping Pong') {
+      merged.championshipName = DEFAULT_SETTINGS.championshipName;
+    }
+    return merged;
   }
 
   async function updateSettings(patch) {
@@ -453,6 +457,71 @@ export function createSupabaseStore({ url, key }) {
     }
   }
 
+  async function getPhotoHistory() {
+    const val = await readSettingsJson('player_photo_history', {});
+    return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
+  }
+
+  async function recordPlayerPhotoHistory(playerId, photoUrl, addedBy = null) {
+    if (!photoUrl) return;
+    const map = { ...(await getPhotoHistory()) };
+    const key = String(playerId);
+    const list = Array.isArray(map[key]) ? [...map[key]] : [];
+    const existingIdx = list.findIndex((h) => h.photoUrl === photoUrl);
+    if (existingIdx !== -1) {
+      const [existing] = list.splice(existingIdx, 1);
+      list.unshift({
+        ...existing,
+        addedByUserId: addedBy?.userId ?? existing.addedByUserId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : existing.addedByName || '',
+        createdAt: new Date().toISOString(),
+      });
+    } else {
+      list.unshift({
+        id: `ph_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        photoUrl,
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    map[key] = list.slice(0, 10);
+    await writeSettingsJson('player_photo_history', map).catch(() => {});
+  }
+
+  async function deletePlayerPhoto(playerId, photoId) {
+    const player = await getPlayerById(playerId);
+    if (!player) {
+      return { error: 'Jogador não encontrado.', status: 404 };
+    }
+    const map = { ...(await getPhotoHistory()) };
+    const key = String(player.id);
+    const list = Array.isArray(map[key]) ? [...map[key]] : [];
+    let removedPhotoUrl = '';
+    if (photoId === `legacy_${player.id}`) {
+      removedPhotoUrl = player.photoUrl || '';
+    } else {
+      const idx = list.findIndex((h) => String(h.id) === String(photoId));
+      if (idx === -1) {
+        return { error: 'Foto não encontrada no histórico.', status: 404 };
+      }
+      removedPhotoUrl = list[idx].photoUrl;
+      list.splice(idx, 1);
+      map[key] = list;
+      await writeSettingsJson('player_photo_history', map);
+    }
+    if ((player.photoUrl || '') === removedPhotoUrl) {
+      const nextPhotoUrl = list[0]?.photoUrl || '';
+      await restRequest(`/players?id=eq.${player.id}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { photo_url: nextPhotoUrl },
+      });
+    }
+    await touchRevision();
+    return { player: await getPlayerById(player.id), deletedPhotoId: photoId };
+  }
+
   async function updatePlayer(id, patch) {
     const player = await getPlayerById(id);
     if (!player) {
@@ -499,6 +568,9 @@ export function createSupabaseStore({ url, key }) {
           active: nextActive,
         },
       });
+      if (patch.photoUrl !== undefined && nextPhotoUrl) {
+        await recordPlayerPhotoHistory(player.id, nextPhotoUrl, patch.addedBy || null);
+      }
       await touchRevision();
       return { player: mapPlayerRow(rows[0]) };
     } catch (error) {
@@ -1411,6 +1483,8 @@ export function createSupabaseStore({ url, key }) {
     createPlayer,
     updatePlayer,
     deletePlayer,
+    getPhotoHistory,
+    deletePlayerPhoto,
     listMatches,
     getMatchById,
     createMatch,

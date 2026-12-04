@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   pointsToWin: 7,
   pointsPerWin: 3,
   winByTwo: false,
-  championshipName: 'Campeonato de Ping Pong',
+  championshipName: 'WTT - Senac World',
 });
 
 export function normalizeName(name) {
@@ -912,7 +912,7 @@ export function computeStateRevision({
     .sort((a, b) => a.id - b.id)
     .map(
       (p) =>
-        `${p.id}:${p.name}:${p.nickname || ''}:${p.color}:${p.active ? 1 : 0}:${hashString(p.photoUrl || '')}`,
+        `${p.id}:${p.name}:${p.nickname || ''}:${p.color}:${p.active ? 1 : 0}:${hashString(p.photoUrl || '')}:${(p.photoHistory || []).length}`,
     )
     .join('|');
 
@@ -959,6 +959,7 @@ export function buildChampionshipSnapshot({
   doublesMatches = [],
   challenges = [],
   teamNames = {},
+  photoHistory = {},
   storageMode = 'sqlite',
   revision = null,
 }) {
@@ -1057,9 +1058,25 @@ export function buildChampionshipSnapshot({
 
   const enrichedPlayers = players.map((p) => {
     const stats = standingsById.get(p.id);
+    const rawHistory = Array.isArray(photoHistory?.[String(p.id)])
+      ? photoHistory[String(p.id)]
+      : Array.isArray(p.photoHistory)
+        ? p.photoHistory
+        : [];
+    const normalizedHistory = [...rawHistory];
+    if (p.photoUrl && !normalizedHistory.some((h) => h.photoUrl === p.photoUrl)) {
+      normalizedHistory.unshift({
+        id: `legacy_${p.id}`,
+        photoUrl: p.photoUrl,
+        addedByUserId: null,
+        addedByName: '',
+        createdAt: p.createdAt || '',
+      });
+    }
     return {
       ...p,
       photoUrl: p.photoUrl || '',
+      photoHistory: normalizedHistory,
       played: stats?.played ?? 0,
       wins: stats?.wins ?? 0,
       losses: stats?.losses ?? 0,

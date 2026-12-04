@@ -1190,6 +1190,17 @@ export function openPlayerHistoryModal({
         player,
         subtitle: standing ? `${standing.rank}º lugar • ${standing.winRate}% vitórias` : '',
         onSavePhoto: saveCroppedPlayerPhoto,
+        onDeletePhoto: async (photoId) => {
+          try {
+            const res = await api.deletePlayerPhoto(player.id, photoId);
+            onToast?.('Foto excluída.');
+            onPhotoUpdated?.(res.state, opponentFilter);
+            return res.state?.players?.find((p) => p.id === player.id) || null;
+          } catch (error) {
+            onToast?.(error.message, true);
+            return null;
+          }
+        },
         onToast,
       });
     });

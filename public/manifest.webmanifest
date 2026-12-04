@@ -1,6 +1,6 @@
 {
-  "name": "Campeonato de Ping Pong",
-  "short_name": "Ping Pong",
+  "name": "WTT - Senac World",
+  "short_name": "WTT Senac",
   "description": "Sistema mobile-first para placares, jogadores e tabela do campeonato de ping pong.",
   "start_url": "/",
   "display": "standalone",

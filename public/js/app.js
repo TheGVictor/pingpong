@@ -50,6 +50,7 @@ let currentFacts = [];
 let activeModal = null;
 let lastSyncStatus = null;
 let activeMode = 'singles';
+const homePhotoPreviewIndex = new Map();
 let doublesUiState = {
   doublesSubTab: 'teams',
   doublesSearch: '',
@@ -170,6 +171,16 @@ function renderApp({ jumpToFresh = false } = {}) {
     container: mainContent,
     state: appState,
     currentUser,
+    photoPreviewIndexMap: homePhotoPreviewIndex,
+    onStepPlayerPhoto: (playerId, delta) => {
+      const player = appState?.players?.find((p) => p.id === playerId);
+      const total = player?.photoHistory?.length || 0;
+      if (total <= 1) return;
+      const current = homePhotoPreviewIndex.get(playerId) ?? 0;
+      const next = ((current + delta) % total + total) % total;
+      homePhotoPreviewIndex.set(playerId, next);
+      renderApp();
+    },
     onOpenPlayerHistory: handleOpenPlayerHistory,
     onExpandPlayerPhoto: handleExpandPlayerPhoto,
     onOpenNewPlayer: () => handleOpenPlayerModal(null),
@@ -185,10 +196,12 @@ function handleExpandPlayerPhoto(playerId) {
   const player = appState.players.find((p) => p.id === playerId);
   if (!player) return;
   const standing = appState.standings.find((s) => s.playerId === playerId);
+  const initialIndex = homePhotoPreviewIndex.get(playerId) ?? 0;
 
   openPhotoViewerModal({
     modalRoot: cropModalRoot,
     player,
+    initialIndex,
     subtitle:
       standing && standing.played > 0
         ? `${standing.rank}º lugar • ${standing.wins}V - ${standing.losses}D (${standing.winRate}%)`
@@ -197,11 +210,25 @@ function handleExpandPlayerPhoto(playerId) {
     onSavePhoto: async (nextPhotoUrl) => {
       try {
         const res = await api.updatePlayer(player.id, { photoUrl: nextPhotoUrl });
+        homePhotoPreviewIndex.delete(player.id);
         applyNewState(res.state, { isLocalMutation: true });
         syncUserWithPlayers(res.state?.players || []);
         showToast(nextPhotoUrl ? 'Foto atualizada!' : 'Foto removida.');
       } catch (error) {
         showToast(error.message, true);
+      }
+    },
+    onDeletePhoto: async (photoId) => {
+      try {
+        const res = await api.deletePlayerPhoto(player.id, photoId);
+        homePhotoPreviewIndex.delete(player.id);
+        applyNewState(res.state, { isLocalMutation: true });
+        syncUserWithPlayers(res.state?.players || []);
+        showToast('Foto excluída.');
+        return res.state?.players?.find((p) => p.id === player.id) || null;
+      } catch (error) {
+        showToast(error.message, true);
+        return null;
       }
     },
     onOpenHistory: () => handleOpenPlayerHistory(playerId),
