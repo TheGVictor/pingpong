@@ -109,11 +109,9 @@ export function openDoublesMatchModal({
     ];
   }
 
-  let activeSlotIdx = keptWinningDuo ? 2 : 0;
   let score1Raw = match ? String(match.score1) : '';
   let score2Raw = match ? String(match.score2) : '';
   let currentSettings = { ...(state.settings || DEFAULT_SETTINGS) };
-  const useChipsPicker = selectablePlayers.length <= 16;
   const teamNamesMap = state.teamNames || {};
   let team1NameEdited = false;
   let team2NameEdited = false;
@@ -121,6 +119,22 @@ export function openDoublesMatchModal({
     slots[0] && slots[1] ? teamNamesMap[getTeamKey(slots[0], slots[1])] || '' : '';
   let team2NameVal =
     slots[2] && slots[3] ? teamNamesMap[getTeamKey(slots[2], slots[3])] || '' : '';
+  const slotOptionsHtml = [
+    '<option value="" disabled>Escolher...</option>',
+    ...selectablePlayers.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`),
+  ].join('');
+
+  const renderSlotMarkup = (idx, label) => `
+    <div class="duel-slot" data-dslot="${idx}">
+      <span id="dslot-avatar-${idx}"></span>
+      <span class="duel-slot-meta">
+        <span class="duel-slot-label">${label}</span>
+        <span class="duel-slot-name" id="dslot-name-${idx}"></span>
+      </span>
+      <span class="duel-slot-chevron" aria-hidden="true">▾</span>
+      <select id="dslot-select-${idx}" class="duel-slot-select" aria-label="Selecionar jogador ${label}">${slotOptionsHtml}</select>
+    </div>
+  `;
 
   const { close } = createModalHost(
     modalRoot,
@@ -141,20 +155,8 @@ export function openDoublesMatchModal({
               />
             </div>
             <div class="doubles-team-pair-btns">
-              <button type="button" class="duel-slot is-picking" data-dslot="0">
-                <span id="dslot-avatar-0"></span>
-                <span class="duel-slot-meta">
-                  <span class="duel-slot-label">#1</span>
-                  <span class="duel-slot-name" id="dslot-name-0"></span>
-                </span>
-              </button>
-              <button type="button" class="duel-slot" data-dslot="1">
-                <span id="dslot-avatar-1"></span>
-                <span class="duel-slot-meta">
-                  <span class="duel-slot-label">#2</span>
-                  <span class="duel-slot-name" id="dslot-name-1"></span>
-                </span>
-              </button>
+              ${renderSlotMarkup(0, '#1')}
+              ${renderSlotMarkup(1, '#2')}
             </div>
           </div>
 
@@ -173,25 +175,11 @@ export function openDoublesMatchModal({
               />
             </div>
             <div class="doubles-team-pair-btns">
-              <button type="button" class="duel-slot" data-dslot="2">
-                <span id="dslot-avatar-2"></span>
-                <span class="duel-slot-meta">
-                  <span class="duel-slot-label">#3</span>
-                  <span class="duel-slot-name" id="dslot-name-2"></span>
-                </span>
-              </button>
-              <button type="button" class="duel-slot" data-dslot="3">
-                <span id="dslot-avatar-3"></span>
-                <span class="duel-slot-meta">
-                  <span class="duel-slot-label">#4</span>
-                  <span class="duel-slot-name" id="dslot-name-3"></span>
-                </span>
-              </button>
+              ${renderSlotMarkup(2, '#3')}
+              ${renderSlotMarkup(3, '#4')}
             </div>
           </div>
         </div>
-
-        <div id="doubles-picker-area"></div>
 
         <div class="simple-score-board">
           <div class="simple-score-grid">
@@ -242,7 +230,6 @@ export function openDoublesMatchModal({
   );
 
   const formEl = modalRoot.querySelector('#doubles-entry-form');
-  const pickerArea = modalRoot.querySelector('#doubles-picker-area');
   const scoreLabel1 = modalRoot.querySelector('#dscore-label-1');
   const scoreLabel2 = modalRoot.querySelector('#dscore-label-2');
   const scoreInput1 = modalRoot.querySelector('#dscore-input-1');
@@ -262,71 +249,6 @@ export function openDoublesMatchModal({
     if (!trimmed) return null;
     const num = Number(trimmed);
     return Number.isInteger(num) && num >= 0 ? num : Number.NaN;
-  };
-
-  const renderPicker = () => {
-    if (useChipsPicker) {
-      pickerArea.innerHTML = `
-        <div class="player-chips" aria-label="Escolha os 4 jogadores">
-          ${selectablePlayers
-            .map((p) => {
-              const idx = slots.indexOf(p.id);
-              const cls = idx === 0 || idx === 1 ? 'is-p1' : idx === 2 || idx === 3 ? 'is-p2' : '';
-              const badge =
-                idx === 0 || idx === 1 ? 'A' : idx === 2 || idx === 3 ? 'B' : '';
-              return `
-                <button type="button" class="player-chip ${cls}" data-pick-dplayer="${p.id}">
-                  <span class="player-chip-dot" style="background:${p.color}"></span>
-                  <span>${escapeHtml(getShortName(p.name))}</span>
-                  ${badge ? `<span class="chip-team-tag">${badge}</span>` : ''}
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-      `;
-
-      pickerArea.querySelectorAll('[data-pick-dplayer]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const pickedId = Number(btn.dataset.pickDplayer);
-          const existingIdx = slots.indexOf(pickedId);
-          if (existingIdx !== -1 && existingIdx !== activeSlotIdx) {
-            slots[existingIdx] = slots[activeSlotIdx];
-          }
-          slots[activeSlotIdx] = pickedId;
-          const nextEmptyAfter = slots.findIndex((id, idx) => idx > activeSlotIdx && !id);
-          const anyEmpty = slots.findIndex((id) => !id);
-          activeSlotIdx =
-            nextEmptyAfter !== -1
-              ? nextEmptyAfter
-              : anyEmpty !== -1
-                ? anyEmpty
-                : (activeSlotIdx + 1) % 4;
-          syncAll();
-        });
-      });
-    } else {
-      const optionsHtml = [
-        '<option value="" disabled>Escolher...</option>',
-        ...selectablePlayers.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`),
-      ].join('');
-      pickerArea.innerHTML = `
-        <div class="filter-row">
-          <select id="dfallback-0" class="select">${optionsHtml}</select>
-          <select id="dfallback-1" class="select">${optionsHtml}</select>
-          <select id="dfallback-2" class="select">${optionsHtml}</select>
-          <select id="dfallback-3" class="select">${optionsHtml}</select>
-        </div>
-      `;
-      for (let i = 0; i < 4; i += 1) {
-        const sel = pickerArea.querySelector(`#dfallback-${i}`);
-        sel.value = slots[i] ? String(slots[i]) : '';
-        sel.addEventListener('change', () => {
-          slots[i] = sel.value ? Number(sel.value) : null;
-          syncAll();
-        });
-      }
-    }
   };
 
   const syncStatusBanner = () => {
@@ -443,10 +365,11 @@ export function openDoublesMatchModal({
   };
 
   const syncLabelsAndStatus = () => {
+    const firstEmptyIdx = slots.findIndex((id) => !id);
     modalRoot.querySelectorAll('[data-dslot]').forEach((btn) => {
       const idx = Number(btn.dataset.dslot);
-      btn.classList.toggle('is-picking', idx === activeSlotIdx);
       const p = getPlayer(slots[idx]);
+      btn.classList.toggle('is-picking', idx === firstEmptyIdx);
       btn.classList.toggle('is-empty', !p);
       modalRoot.querySelector(`#dslot-avatar-${idx}`).innerHTML = p
         ? renderAvatar(p, 'avatar-sm')
@@ -454,6 +377,8 @@ export function openDoublesMatchModal({
       modalRoot.querySelector(`#dslot-name-${idx}`).textContent = p
         ? getShortName(p.name)
         : 'Escolher...';
+      const sel = modalRoot.querySelector(`#dslot-select-${idx}`);
+      if (sel) sel.value = slots[idx] ? String(slots[idx]) : '';
     });
 
     if (teamBoxTitle1) {
@@ -490,17 +415,21 @@ export function openDoublesMatchModal({
     syncStatusBanner();
   };
 
-  const syncAll = () => {
-    renderPicker();
-    syncLabelsAndStatus();
-  };
+  const syncAll = syncLabelsAndStatus;
 
-  modalRoot.querySelectorAll('[data-dslot]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeSlotIdx = Number(btn.dataset.dslot);
+  for (let idx = 0; idx < 4; idx += 1) {
+    const sel = modalRoot.querySelector(`#dslot-select-${idx}`);
+    sel?.addEventListener('change', () => {
+      const pickedId = sel.value ? Number(sel.value) : null;
+      if (!pickedId) return;
+      const existingIdx = slots.indexOf(pickedId);
+      if (existingIdx !== -1 && existingIdx !== idx) {
+        slots[existingIdx] = slots[idx];
+      }
+      slots[idx] = pickedId;
       syncAll();
     });
-  });
+  }
 
   modalRoot.querySelector('#swap-doubles-btn').addEventListener('click', () => {
     slots = [slots[2], slots[3], slots[0], slots[1]];

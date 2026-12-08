@@ -42,7 +42,9 @@ export function openChallengeModal({
       ? presetChallengedId
       : activePlayers.find((p) => p.id !== challengerId)?.id || activePlayers[1].id;
 
-  let activeSlot = presetChallengedId ? 1 : 2;
+  const slotOptionsHtml = activePlayers
+    .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
+    .join('');
 
   const { close } = createModalHost(
     modalRoot,
@@ -58,26 +60,28 @@ export function openChallengeModal({
         </div>
 
         <div class="duel-slots">
-          <button type="button" id="ch-slot-1" class="duel-slot">
+          <div id="ch-slot-1" class="duel-slot">
             <span id="ch-avatar-1"></span>
             <span class="duel-slot-meta">
               <span class="duel-slot-label">Desafiante</span>
               <span class="duel-slot-name" id="ch-name-1"></span>
             </span>
-          </button>
+            <span class="duel-slot-chevron" aria-hidden="true">▾</span>
+            <select id="ch-select-1" class="duel-slot-select" aria-label="Selecionar Desafiante">${slotOptionsHtml}</select>
+          </div>
 
           <button type="button" id="ch-swap-btn" class="swap-btn" aria-label="Inverter" title="Inverter">⇄</button>
 
-          <button type="button" id="ch-slot-2" class="duel-slot">
+          <div id="ch-slot-2" class="duel-slot">
             <span id="ch-avatar-2"></span>
             <span class="duel-slot-meta">
               <span class="duel-slot-label">Desafiado</span>
               <span class="duel-slot-name" id="ch-name-2"></span>
             </span>
-          </button>
+            <span class="duel-slot-chevron" aria-hidden="true">▾</span>
+            <select id="ch-select-2" class="duel-slot-select" aria-label="Selecionar Desafiado">${slotOptionsHtml}</select>
+          </div>
         </div>
-
-        <div id="ch-picker-area"></div>
 
         <div class="field-group">
           <label class="field-label" for="ch-message">Recado / Aposta (opcional)</label>
@@ -101,9 +105,8 @@ export function openChallengeModal({
     { onClose },
   );
 
-  const slot1Btn = modalRoot.querySelector('#ch-slot-1');
-  const slot2Btn = modalRoot.querySelector('#ch-slot-2');
-  const pickerArea = modalRoot.querySelector('#ch-picker-area');
+  const slotSelect1 = modalRoot.querySelector('#ch-select-1');
+  const slotSelect2 = modalRoot.querySelector('#ch-select-2');
   const submitBtn = modalRoot.querySelector('#ch-submit-btn');
 
   const getPlayer = (id) => activePlayers.find((p) => p.id === Number(id)) || activePlayers[0];
@@ -111,52 +114,26 @@ export function openChallengeModal({
   const syncAll = () => {
     const p1 = getPlayer(challengerId);
     const p2 = getPlayer(challengedId);
-    slot1Btn.classList.toggle('is-picking', activeSlot === 1);
-    slot2Btn.classList.toggle('is-picking', activeSlot === 2);
     modalRoot.querySelector('#ch-avatar-1').innerHTML = renderAvatar(p1, 'avatar-sm');
     modalRoot.querySelector('#ch-avatar-2').innerHTML = renderAvatar(p2, 'avatar-sm');
     modalRoot.querySelector('#ch-name-1').textContent = getShortName(p1.name);
     modalRoot.querySelector('#ch-name-2').textContent = getShortName(p2.name);
-
-    pickerArea.innerHTML = `
-      <div class="player-chips">
-        ${activePlayers
-          .map((p) => {
-            const cls = p.id === challengerId ? 'is-p1' : p.id === challengedId ? 'is-p2' : '';
-            return `
-              <button type="button" class="player-chip ${cls}" data-ch-pick="${p.id}">
-                <span class="player-chip-dot" style="background:${p.color}"></span>
-                <span>${escapeHtml(getShortName(p.name))}</span>
-              </button>
-            `;
-          })
-          .join('')}
-      </div>
-    `;
-
-    pickerArea.querySelectorAll('[data-ch-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const picked = Number(btn.dataset.chPick);
-        if (activeSlot === 1) {
-          if (picked === challengedId) challengedId = challengerId;
-          challengerId = picked;
-          activeSlot = 2;
-        } else {
-          if (picked === challengerId) challengerId = challengedId;
-          challengedId = picked;
-          activeSlot = 1;
-        }
-        syncAll();
-      });
-    });
+    if (slotSelect1) slotSelect1.value = String(challengerId);
+    if (slotSelect2) slotSelect2.value = String(challengedId);
   };
 
-  slot1Btn.addEventListener('click', () => {
-    activeSlot = 1;
+  slotSelect1?.addEventListener('change', () => {
+    const picked = Number(slotSelect1.value);
+    if (!picked) return;
+    if (picked === challengedId) challengedId = challengerId;
+    challengerId = picked;
     syncAll();
   });
-  slot2Btn.addEventListener('click', () => {
-    activeSlot = 2;
+  slotSelect2?.addEventListener('change', () => {
+    const picked = Number(slotSelect2.value);
+    if (!picked) return;
+    if (picked === challengerId) challengerId = challengedId;
+    challengedId = picked;
     syncAll();
   });
 

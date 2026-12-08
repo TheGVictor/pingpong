@@ -831,7 +831,8 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
     const getNode = (sel) => {
       if (!nodes.has(sel)) {
         const classes = new Set();
-        nodes.set(sel, {
+        const listeners = new Map();
+        const node = {
           textContent: '',
           innerHTML: '',
           value: '',
@@ -847,10 +848,15 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
             remove: (c) => classes.delete(c),
           },
           _classes: classes,
-          addEventListener: () => {},
+          addEventListener: (ev, fn) => {
+            if (!listeners.has(ev)) listeners.set(ev, []);
+            listeners.get(ev).push(fn);
+          },
+          trigger: (ev) => (listeners.get(ev) || []).forEach((fn) => fn({ target: node })),
           querySelectorAll: () => [],
           querySelector: (s) => getNode(s),
-        });
+        };
+        nodes.set(sel, node);
       }
       return nodes.get(sel);
     };
@@ -880,6 +886,7 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
   try {
     const { openMatchModal } = await import('../public/js/components/modals.js');
     const { openDoublesMatchModal } = await import('../public/js/components/doublesModals.js');
+    const { openChallengeModal } = await import('../public/js/components/challengeModals.js');
     const snap = buildChampionshipSnapshot({
       settings: DEFAULT_SETTINGS,
       players,
@@ -889,14 +896,29 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
 
     const soloRoot = makeTrackedModalRoot();
     openMatchModal({ modalRoot: soloRoot, state: snap });
+    assert.match(soloRoot.innerHTML, /id="slot-select-1"/);
+    assert.match(soloRoot.innerHTML, /id="slot-select-2"/);
+    assert.doesNotMatch(soloRoot.innerHTML, /player-picker-area|fallback-p/);
     assert.equal(soloRoot._nodes.get('#slot-name-1').textContent, 'Harlen M.');
     assert.equal(soloRoot._nodes.get('#slot-label-1').textContent, 'Jogador 1 • 🏆 Vencedor');
     assert.equal(soloRoot._nodes.get('#slot-name-2').textContent, 'Escolher...');
     assert.equal(soloRoot._nodes.get('#slot-btn-2')._classes.has('is-picking'), true);
     assert.equal(soloRoot._nodes.get('#save-match-btn').disabled, true);
 
+    // Selecting directly on slot 2 picks challenger; swapping onto slot 1's player swaps slots
+    soloRoot._nodes.get('#slot-select-2').value = '2';
+    soloRoot._nodes.get('#slot-select-2').trigger('change');
+    assert.equal(soloRoot._nodes.get('#slot-name-2').textContent, 'Gabriel S.');
+    soloRoot._nodes.get('#slot-select-2').value = '3';
+    soloRoot._nodes.get('#slot-select-2').trigger('change');
+    assert.equal(soloRoot._nodes.get('#slot-name-1').textContent, 'Gabriel S.');
+    assert.equal(soloRoot._nodes.get('#slot-name-2').textContent, 'Harlen M.');
+
     const duoRoot = makeTrackedModalRoot();
     openDoublesMatchModal({ modalRoot: duoRoot, state: snap });
+    assert.match(duoRoot.innerHTML, /id="dslot-select-0"/);
+    assert.match(duoRoot.innerHTML, /id="dslot-select-3"/);
+    assert.doesNotMatch(duoRoot.innerHTML, /doubles-picker-area|dfallback-/);
     assert.equal(duoRoot._nodes.get('#dslot-name-0').textContent, 'Harlen M.');
     assert.equal(duoRoot._nodes.get('#dslot-name-1').textContent, 'Leonardo M.');
     assert.equal(
@@ -906,6 +928,16 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
     assert.equal(duoRoot._nodes.get('#dslot-name-2').textContent, 'Escolher...');
     assert.equal(duoRoot._nodes.get('#dslot-name-3').textContent, 'Escolher...');
     assert.equal(duoRoot._nodes.get('#save-doubles-btn').disabled, true);
+
+    duoRoot._nodes.get('#dslot-select-2').value = '1';
+    duoRoot._nodes.get('#dslot-select-2').trigger('change');
+    assert.equal(duoRoot._nodes.get('#dslot-name-2').textContent, 'Aneska K.');
+
+    const chRoot = makeTrackedModalRoot();
+    openChallengeModal({ modalRoot: chRoot, state: snap });
+    assert.match(chRoot.innerHTML, /id="ch-select-1"/);
+    assert.match(chRoot.innerHTML, /id="ch-select-2"/);
+    assert.doesNotMatch(chRoot.innerHTML, /ch-picker-area/);
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
