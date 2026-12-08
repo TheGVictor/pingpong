@@ -52,8 +52,21 @@ function normalizePlayedAt(value) {
 }
 
 export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
+  let inFlightLoad = null;
+
+  function loadCoalesced() {
+    if (!inFlightLoad) {
+      inFlightLoad = Promise.resolve()
+        .then(() => load())
+        .finally(() => {
+          inFlightLoad = null;
+        });
+    }
+    return inFlightLoad;
+  }
+
   async function ensureDoc() {
-    const existing = await load();
+    const existing = await loadCoalesced();
     if (existing && Array.isArray(existing.players) && Array.isArray(existing.matches)) {
       const doublesMatches = Array.isArray(existing.doublesMatches) ? existing.doublesMatches : [];
       const challenges = Array.isArray(existing.challenges) ? existing.challenges : [];

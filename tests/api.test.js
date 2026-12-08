@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import { createAppServer } from '../src/server.js';
 
 const EXPECTED_INITIAL_PLAYERS = [
@@ -561,6 +563,59 @@ test('enforces authentication on mutations, verifies passwordless re-entry names
     });
     assert.equal(pollutedRes.status, 201);
     assert.equal(({}).polluted, undefined);
+  } finally {
+    await ctx.close();
+  }
+});
+
+function rawHttpGet(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        });
+      });
+    });
+    req.on('error', reject);
+  });
+}
+
+test('supports gzip compression and ETag 304 validation on API state and static assets', async () => {
+  const ctx = await startTestServer();
+  try {
+    const compressedState = await rawHttpGet(`${ctx.baseUrl}/api/state`, {
+      'Accept-Encoding': 'gzip',
+    });
+    assert.equal(compressedState.status, 200);
+    assert.equal(compressedState.headers['content-encoding'], 'gzip');
+    assert.ok(compressedState.headers.etag);
+    const parsedState = JSON.parse(zlib.gunzipSync(compressedState.body).toString('utf8'));
+    assert.equal(parsedState.players.length, 7);
+
+    const notModifiedState = await rawHttpGet(`${ctx.baseUrl}/api/state`, {
+      'If-None-Match': compressedState.headers.etag,
+    });
+    assert.equal(notModifiedState.status, 304);
+    assert.equal(notModifiedState.body.length, 0);
+
+    const compressedCss = await rawHttpGet(`${ctx.baseUrl}/styles.css`, {
+      'Accept-Encoding': 'gzip',
+    });
+    assert.equal(compressedCss.status, 200);
+    assert.equal(compressedCss.headers['content-encoding'], 'gzip');
+    assert.ok(compressedCss.headers.etag);
+    assert.ok(zlib.gunzipSync(compressedCss.body).toString('utf8').length > 512);
+
+    const notModifiedCss = await rawHttpGet(`${ctx.baseUrl}/styles.css`, {
+      'If-None-Match': compressedCss.headers.etag,
+    });
+    assert.equal(notModifiedCss.status, 304);
+    assert.equal(notModifiedCss.body.length, 0);
   } finally {
     await ctx.close();
   }

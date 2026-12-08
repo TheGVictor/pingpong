@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import {
+  compareNamesPt,
   computeHeadToHeadComparison,
   getLatestSoloWinnerId,
   getMatchPointBreakdown,
@@ -30,7 +31,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   const { match = null, player1Id: presetP1, player2Id: presetP2 } = options;
   const selectablePlayers = state.players
     .filter((p) => (match ? p.active || p.id === match.player1Id || p.id === match.player2Id : p.active))
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+    .sort((a, b) => compareNamesPt(a.name, b.name));
 
   if (selectablePlayers.length < 2) {
     const { close } = createModalHost(
@@ -958,7 +959,7 @@ export function openPlayerHistoryModal({
     }
   }
   const opponents = [...opponentMap.entries()].sort((a, b) =>
-    a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' }),
+    compareNamesPt(a[1], b[1]),
   );
 
   let opponentFilter = opponentMap.has(Number(initialOpponentFilter))

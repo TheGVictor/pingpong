@@ -3,6 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { handleApiRequest, SECURITY_HEADERS } from './api.js';
 import { createDatabase } from './db.js';
 import {
@@ -26,6 +27,10 @@ const MIME_TYPES = new Map([
   ['.ico', 'image/x-icon'],
 ]);
 
+const COMPRESSIBLE_STATIC_EXTS = new Set(['.html', '.css', '.js', '.json', '.webmanifest', '.svg']);
+const GZIP_STATIC_MIN_BYTES = 512;
+const staticAssetCache = new Map();
+
 function resolveSafeStaticPath(publicDir, reqPathname) {
   const decoded = decodeURIComponent(reqPathname);
   const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
@@ -36,7 +41,72 @@ function resolveSafeStaticPath(publicDir, reqPathname) {
   return resolved;
 }
 
-async function serveStaticFile(res, publicDir, reqPathname) {
+async function loadCachedStaticAsset(filePath, stat) {
+  const cached = staticAssetCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES.get(ext) || 'application/octet-stream';
+  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=300';
+  const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  const content = await fs.readFile(filePath);
+  const gzipContent =
+    COMPRESSIBLE_STATIC_EXTS.has(ext) && content.length >= GZIP_STATIC_MIN_BYTES
+      ? zlib.gzipSync(content)
+      : null;
+
+  const entry = {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    contentType,
+    cacheControl,
+    etag,
+    content,
+    gzipContent,
+  };
+  if (staticAssetCache.size >= 128) {
+    staticAssetCache.clear();
+  }
+  staticAssetCache.set(filePath, entry);
+  return entry;
+}
+
+function sendStaticAsset(req, res, asset) {
+  const ifNoneMatch = req?.headers?.['if-none-match'] || '';
+  if (
+    ifNoneMatch &&
+    String(ifNoneMatch)
+      .split(',')
+      .some((tag) => tag.trim().replace(/^W\//i, '') === asset.etag)
+  ) {
+    res.writeHead(304, {
+      ETag: asset.etag,
+      'Cache-Control': asset.cacheControl,
+      Vary: 'Accept-Encoding, If-None-Match',
+      ...SECURITY_HEADERS,
+    });
+    res.end();
+    return;
+  }
+
+  const acceptEncoding = req?.headers?.['accept-encoding'];
+  const useGzip =
+    asset.gzipContent && typeof acceptEncoding === 'string' && /\bgzip\b/i.test(acceptEncoding);
+
+  res.writeHead(200, {
+    'Content-Type': asset.contentType,
+    'Cache-Control': asset.cacheControl,
+    ETag: asset.etag,
+    Vary: 'Accept-Encoding, If-None-Match',
+    ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
+    ...SECURITY_HEADERS,
+  });
+  res.end(useGzip ? asset.gzipContent : asset.content);
+}
+
+async function serveStaticFile(req, res, publicDir, reqPathname) {
   let filePath = resolveSafeStaticPath(publicDir, reqPathname);
   if (!filePath) {
     res.writeHead(403, {
@@ -54,26 +124,15 @@ async function serveStaticFile(res, publicDir, reqPathname) {
       stat = await fs.stat(filePath);
     }
 
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES.get(ext) || 'application/octet-stream';
-    const content = await fs.readFile(filePath);
-
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
-      ...SECURITY_HEADERS,
-    });
-    res.end(content);
+    const asset = await loadCachedStaticAsset(filePath, stat);
+    sendStaticAsset(req, res, asset);
   } catch (error) {
     if (error.code === 'ENOENT' && !path.extname(reqPathname)) {
       try {
-        const indexContent = await fs.readFile(path.join(publicDir, 'index.html'));
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache',
-          ...SECURITY_HEADERS,
-        });
-        res.end(indexContent);
+        const indexPath = path.join(publicDir, 'index.html');
+        const indexStat = await fs.stat(indexPath);
+        const indexAsset = await loadCachedStaticAsset(indexPath, indexStat);
+        sendStaticAsset(req, res, indexAsset);
         return;
       } catch {
         // Fall through to 404.
@@ -155,7 +214,7 @@ export function createAppServer({
     });
     if (handled) return;
 
-    await serveStaticFile(res, resolvedPublicDir, url.pathname);
+    await serveStaticFile(req, res, resolvedPublicDir, url.pathname);
   });
 
   server.on('close', () => {

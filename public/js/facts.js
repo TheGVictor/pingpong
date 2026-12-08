@@ -1,14 +1,21 @@
-import { DEFAULT_SETTINGS, getMatchPointBreakdown, isDeuceMatch } from './domain.js';
+import {
+  DEFAULT_SETTINGS,
+  getMatchPointBreakdown,
+  isDeuceMatch,
+  sortByTimestampAndId,
+} from './domain.js';
 import { getShortName } from './format.js';
+
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+});
 
 function formatFactDate(isoString) {
   if (!isoString) return 'hoje';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return 'hoje';
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-  }).format(date);
+  return SHORT_DATE_FORMATTER.format(date);
 }
 
 export const RESENHA_PACK = Object.freeze([
@@ -572,9 +579,7 @@ export function generateChampionshipFacts(state, periodBounds = null) {
   }
 
   const facts = [...challengeFacts];
-  const chronological = [...matches].sort(
-    (a, b) => new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime() || a.id - b.id,
-  );
+  const chronological = sortByTimestampAndId(matches, (m) => m.playedAt, false);
   const recentFirst = [...chronological].reverse();
   const resolvedList = recentFirst.map((m) => ({
     match: m,
@@ -664,12 +669,16 @@ export function generateChampionshipFacts(state, periodBounds = null) {
   }
 
   // 2. Highest-scoring / Longest marathon match ("A maior partida foi de ...")
-  const [biggestMatch] = [...resolvedList].sort(
-    (a, b) =>
-      b.totalScore - a.totalScore ||
-      b.wScore - a.wScore ||
-      new Date(b.match.playedAt).getTime() - new Date(a.match.playedAt).getTime(),
-  );
+  let biggestMatch = null;
+  for (const item of resolvedList) {
+    if (
+      !biggestMatch ||
+      item.totalScore > biggestMatch.totalScore ||
+      (item.totalScore === biggestMatch.totalScore && item.wScore > biggestMatch.wScore)
+    ) {
+      biggestMatch = item;
+    }
+  }
   if (biggestMatch) {
     const isOvertime = biggestMatch.wScore > settings.pointsToWin;
     const text = isOvertime
@@ -1191,9 +1200,7 @@ export function generateDoublesFacts(state, periodBounds = null) {
       priority: 102,
     });
   }
-  const sortedRecent = [...doublesMatches].sort(
-    (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
-  );
+  const sortedRecent = sortByTimestampAndId(doublesMatches, (m) => m.playedAt, true);
 
   // 1. Pneus em duplas
   const shutouts = sortedRecent.filter((m) => Math.min(m.score1, m.score2) === 0);

@@ -112,7 +112,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
   if (dbPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 3000;');
   }
 
   db.exec(`
@@ -225,15 +225,63 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     db.exec("ALTER TABLE challenges ADD COLUMN responded_by_name TEXT NOT NULL DEFAULT ''");
   }
 
+  let cachedAuthSecretSeed = null;
+
+  const stmtGetSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
+  const stmtSetSetting = db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  );
+  const stmtListPlayers = db.prepare(
+    'SELECT id, name, nickname, color, photo_url, active, created_at FROM players ORDER BY id ASC',
+  );
+  const stmtGetPlayerById = db.prepare(
+    'SELECT id, name, nickname, color, photo_url, active, created_at FROM players WHERE id = ?',
+  );
+  const stmtListMatches = db.prepare(
+    'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches ORDER BY played_at DESC, id DESC',
+  );
+  const stmtGetMatchById = db.prepare(
+    'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches WHERE id = ?',
+  );
+  const stmtListDoublesMatches = db.prepare(
+    `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
+            score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
+     FROM doubles_matches
+     ORDER BY played_at DESC, id DESC`,
+  );
+  const stmtGetDoublesMatchById = db.prepare(
+    `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
+            score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
+     FROM doubles_matches WHERE id = ?`,
+  );
+  const stmtListChallenges = db.prepare(
+    `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
+            match_id, created_at, resolved_at, created_by_user_id, created_by_name,
+            responded_by_user_id, responded_by_name
+     FROM challenges
+     ORDER BY created_at DESC, id DESC`,
+  );
+  const stmtGetChallengeById = db.prepare(
+    `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
+            match_id, created_at, resolved_at, created_by_user_id, created_by_name,
+            responded_by_user_id, responded_by_name
+     FROM challenges WHERE id = ?`,
+  );
+  const stmtGetUserByEmail = db.prepare(
+    'SELECT id, name, email, password_hash, linked_player_id, photo_url, created_at, updated_at FROM users WHERE email = ?',
+  );
+
   function getSetting(key) {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    const row = stmtGetSetting.get(key);
     return row ? row.value : null;
   }
 
   function setSetting(key, value) {
-    db.prepare(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    ).run(key, String(value));
+    const strValue = String(value);
+    stmtSetSetting.run(key, strValue);
+    if (key === 'auth_secret') {
+      cachedAuthSecretSeed = strValue;
+    }
   }
 
   function getRevision() {
@@ -285,7 +333,10 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   seedInitialData();
 
   function getAuthSecretSeed() {
-    return getSetting('auth_secret') || '';
+    if (cachedAuthSecretSeed === null) {
+      cachedAuthSecretSeed = getSetting('auth_secret') || '';
+    }
+    return cachedAuthSecretSeed;
   }
 
   function getSettings() {
@@ -315,21 +366,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
 
   function listPlayers() {
-    const rows = db
-      .prepare(
-        'SELECT id, name, nickname, color, photo_url, active, created_at FROM players ORDER BY id ASC',
-      )
-      .all();
-    return rows.map(mapPlayerRow);
+    return stmtListPlayers.all().map(mapPlayerRow);
   }
 
   function getPlayerById(id) {
-    const row = db
-      .prepare(
-        'SELECT id, name, nickname, color, photo_url, active, created_at FROM players WHERE id = ?',
-      )
-      .get(Number(id));
-    return mapPlayerRow(row);
+    return mapPlayerRow(stmtGetPlayerById.get(Number(id)));
   }
 
   function createPlayer({ name, nickname = '', color, photoUrl = '' }) {
@@ -497,21 +538,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
 
   function listMatches() {
-    const rows = db
-      .prepare(
-        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches ORDER BY played_at DESC, id DESC',
-      )
-      .all();
-    return rows.map(mapMatchRow);
+    return stmtListMatches.all().map(mapMatchRow);
   }
 
   function getMatchById(id) {
-    const row = db
-      .prepare(
-        'SELECT id, player1_id, player2_id, score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name FROM matches WHERE id = ?',
-      )
-      .get(Number(id));
-    return mapMatchRow(row);
+    return mapMatchRow(stmtGetMatchById.get(Number(id)));
   }
 
   function normalizePlayedAt(value) {
@@ -652,26 +683,11 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
 
   function listDoublesMatches() {
-    const rows = db
-      .prepare(
-        `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
-                score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
-         FROM doubles_matches
-         ORDER BY played_at DESC, id DESC`,
-      )
-      .all();
-    return rows.map(mapDoublesMatchRow);
+    return stmtListDoublesMatches.all().map(mapDoublesMatchRow);
   }
 
   function getDoublesMatchById(id) {
-    const row = db
-      .prepare(
-        `SELECT id, team1_player1_id, team1_player2_id, team2_player1_id, team2_player2_id,
-                score1, score2, notes, played_at, created_at, created_by_user_id, created_by_name
-         FROM doubles_matches WHERE id = ?`,
-      )
-      .get(Number(id));
-    return mapDoublesMatchRow(row);
+    return mapDoublesMatchRow(stmtGetDoublesMatchById.get(Number(id)));
   }
 
   function getTeamNames() {
@@ -889,15 +905,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
 
   function listChallenges() {
     const betsMap = getChallengeBetsMap();
-    const rows = db
-      .prepare(
-        `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
-                match_id, created_at, resolved_at, created_by_user_id, created_by_name,
-                responded_by_user_id, responded_by_name
-         FROM challenges
-         ORDER BY created_at DESC, id DESC`,
-      )
-      .all();
+    const rows = stmtListChallenges.all();
     return rows.map((row) => ({
       ...mapChallengeRow(row),
       bets: betsMap[String(row.id)] || {},
@@ -905,16 +913,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
 
   function getChallengeById(id) {
-    const betsMap = getChallengeBetsMap();
-    const row = db
-      .prepare(
-        `SELECT id, challenger_id, challenged_id, message, status, acceptance_status, accepted_at,
-                match_id, created_at, resolved_at, created_by_user_id, created_by_name,
-                responded_by_user_id, responded_by_name
-         FROM challenges WHERE id = ?`,
-      )
-      .get(Number(id));
+    const row = stmtGetChallengeById.get(Number(id));
     if (!row) return null;
+    const betsMap = getChallengeBetsMap();
     return {
       ...mapChallengeRow(row),
       bets: betsMap[String(row.id)] || {},
@@ -1188,12 +1189,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   function getUserByEmail(email) {
     const cleanEmail = String(email ?? '').trim().toLowerCase();
     if (!cleanEmail) return null;
-    const row = db
-      .prepare(
-        'SELECT id, name, email, password_hash, linked_player_id, photo_url, created_at, updated_at FROM users WHERE email = ?',
-      )
-      .get(cleanEmail);
-    return mapUserRow(row);
+    return mapUserRow(stmtGetUserByEmail.get(cleanEmail));
   }
 
   function upsertUser(userData, prevEmail = null) {

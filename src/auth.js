@@ -38,6 +38,8 @@ const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_MAX_FAILURES = 6;
 const authFailures = new Map();
 
+const AUTH_SECRET_CACHE = new Map();
+
 export function getAuthSecret(env = process.env, storeSecret = '') {
   const base =
     env.AUTH_SECRET ||
@@ -47,7 +49,16 @@ export function getAuthSecret(env = process.env, storeSecret = '') {
     env.KV_REST_API_TOKEN ||
     storeSecret ||
     EPHEMERAL_FALLBACK_SECRET;
-  return crypto.createHash('sha256').update(`pingpong-session-v1:${base}`).digest();
+  const cacheKey = String(base);
+  let digest = AUTH_SECRET_CACHE.get(cacheKey);
+  if (!digest) {
+    digest = crypto.createHash('sha256').update(`pingpong-session-v1:${cacheKey}`).digest();
+    if (AUTH_SECRET_CACHE.size >= 16) {
+      AUTH_SECRET_CACHE.clear();
+    }
+    AUTH_SECRET_CACHE.set(cacheKey, digest);
+  }
+  return digest;
 }
 
 export function signSessionToken({ userId, email }, env = process.env, storeSecret = '') {

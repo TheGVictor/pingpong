@@ -1,3 +1,4 @@
+import { compareNamesPt } from '../domain.js';
 import { escapeHtml, formatDiff, getShortName, renderAvatar } from '../format.js';
 import { renderDoublesAvatars } from './doublesModals.js';
 
@@ -128,7 +129,7 @@ export function renderDoublesView({
   const renderTeamsSection = () => {
     const activePlayers = players
       .filter((p) => p.active)
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+      .sort((a, b) => compareNamesPt(a.name, b.name));
 
     const teamsHtml =
       visibleTeams.length === 0

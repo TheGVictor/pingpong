@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import {
+  compareNamesPt,
   computeDoublesTeamRivalries,
   DEFAULT_SETTINGS,
   getLatestDoublesWinnerIds,
@@ -56,7 +57,7 @@ export function openDoublesMatchModal({
   );
   const selectablePlayers = state.players
     .filter((p) => p.active || usedIds.has(p.id))
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+    .sort((a, b) => compareNamesPt(a.name, b.name));
 
   if (selectablePlayers.length < 4) {
     const { close } = createModalHost(

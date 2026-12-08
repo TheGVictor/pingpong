@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { compareNamesPt } from '../domain.js';
 import { escapeHtml, getFirstName, renderAvatar } from '../format.js';
 import { createModalHost } from './modalHost.js';
 import { openPhotoCropModal } from './photoCropper.js';
@@ -131,7 +132,7 @@ export function openMyProfileModal({
 }) {
   let photoUrl = user?.photoUrl || '';
   const players = Array.isArray(state?.players)
-    ? [...state.players].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
+    ? [...state.players].sort((a, b) => compareNamesPt(a.name, b.name))
     : [];
   let linkedPlayerId = user?.linkedPlayerId ?? null;
 

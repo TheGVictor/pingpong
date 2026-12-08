@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { compareNamesPt } from '../domain.js';
 import { escapeHtml, getShortName, renderAvatar } from '../format.js';
 import { createModalHost } from './modalHost.js';
 
@@ -13,7 +14,7 @@ export function openChallengeModal({
 }) {
   const activePlayers = (state.players || [])
     .filter((p) => p.active)
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+    .sort((a, b) => compareNamesPt(a.name, b.name));
 
   if (activePlayers.length < 2) {
     const { close } = createModalHost(

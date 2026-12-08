@@ -97,3 +97,28 @@ test('sortPlayersByMode orders players by winRate, losses, pointsFor, persistent
   assert.equal(sortPlayersByMode(players, standings, 'pointDiff')[0].id, 1);
   assert.equal(sortPlayersByMode(players, standings, 'streak')[0].id, 1);
 });
+
+test('buildFilteredViewState memoizes repeated calls for the same state and bounds', () => {
+  const ref = new Date(2026, 11, 7, 15, 0, 0);
+  const state = {
+    settings: { pointsToWin: 7, pointsPerWin: 3, pointsPerParticipation: 1, winByTwo: false },
+    players: [
+      { id: 1, name: 'Ana', nickname: '', color: '#f00', photoUrl: '', active: true },
+      { id: 2, name: 'Bia', nickname: '', color: '#0f0', photoUrl: '', active: true },
+    ],
+    matches: [{ id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 3, playedAt: '2026-12-07T16:00:00.000Z' }],
+    doublesMatches: [],
+    challenges: [],
+  };
+
+  const first = buildFilteredViewState(state, { period: 'day', offset: 0 }, ref);
+  const second = buildFilteredViewState(state, { period: 'day', offset: 0 }, ref);
+  assert.equal(first.viewState, second.viewState);
+
+  const otherDay = buildFilteredViewState(state, { period: 'day', offset: -1 }, ref);
+  assert.notEqual(otherDay.viewState, first.viewState);
+
+  const nextState = { ...state };
+  const third = buildFilteredViewState(nextState, { period: 'day', offset: 0 }, ref);
+  assert.notEqual(third.viewState, first.viewState);
+});

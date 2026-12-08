@@ -38,16 +38,19 @@ export function getShortName(name) {
   return `${parts[0]} ${parts[1][0]}.`;
 }
 
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 export function formatDateTime(isoString) {
   if (!isoString) return '';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return DATE_TIME_FORMATTER.format(date);
 }
 
 export function formatAddedTimestamp(isoString) {
@@ -76,7 +79,7 @@ export function formatDiff(diff) {
 }
 
 export function renderAvatar(player, sizeClass = '') {
-  const color = /^#[0-9a-fA-F]{6}$/.test(player?.color || '') ? player.color : '#0f4c81';
+  const color = HEX_COLOR_RE.test(player?.color || '') ? player.color : '#0f4c81';
   const initials = getInitials(player?.name);
   const checked = sanitizePhotoUrl(player?.photoUrl || '');
 

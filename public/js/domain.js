@@ -160,6 +160,30 @@ export function getLatestDoublesWinnerIds(doublesMatches = [], players = []) {
   return isActive(pair[0]) && isActive(pair[1]) ? pair : null;
 }
 
+const PT_BR_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base' });
+
+export function compareNamesPt(a, b) {
+  return PT_BR_COLLATOR.compare(String(a ?? ''), String(b ?? ''));
+}
+
+export function sortByTimestampAndId(
+  items,
+  getField = (item) => item.playedAt,
+  descending = false,
+) {
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? [...items] : [];
+  const wrapped = items.map((item) => ({
+    item,
+    ts: toValidTimestamp(getField(item)),
+    id: Number(item?.id) || 0,
+  }));
+  wrapped.sort((a, b) => {
+    const diff = descending ? b.ts - a.ts : a.ts - b.ts;
+    return diff !== 0 ? diff : descending ? b.id - a.id : a.id - b.id;
+  });
+  return wrapped.map((w) => w.item);
+}
+
 export function normalizeName(name) {
   return String(name ?? '').trim().replace(/\s+/g, ' ');
 }
@@ -470,10 +494,7 @@ export function computeStandings(
     });
   }
 
-  const chronological = [...matches].sort((a, b) => {
-    const timeDiff = new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime();
-    return timeDiff !== 0 ? timeDiff : a.id - b.id;
-  });
+  const chronological = sortByTimestampAndId(matches, (m) => m.playedAt, false);
 
   for (const match of chronological) {
     const p1 = statsById.get(match.player1Id);
@@ -579,7 +600,7 @@ export function computeStandings(
 
       if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
       if (b.pointsFor !== a.pointsFor) return b.pointsFor - a.pointsFor;
-      return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+      return compareNamesPt(a.name, b.name);
     });
 
     ordered.push(...group);
@@ -617,10 +638,7 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
     });
   }
 
-  const chronological = [...doublesMatches].sort((a, b) => {
-    const timeDiff = new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime();
-    return timeDiff !== 0 ? timeDiff : a.id - b.id;
-  });
+  const chronological = sortByTimestampAndId(doublesMatches, (m) => m.playedAt, false);
 
   const recordPartner = (playerStat, partnerId, won, pf, pa) => {
     if (!playerStat.partners.has(partnerId)) {
@@ -737,7 +755,7 @@ export function computeDoublesStandings(players, doublesMatches, settings = DEFA
     if (b.wins !== a.wins) return b.wins - a.wins;
     if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
     if (b.pointsFor !== a.pointsFor) return b.pointsFor - a.pointsFor;
-    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+    return compareNamesPt(a.name, b.name);
   });
 
   return rows.map((row, index) => ({
@@ -820,10 +838,7 @@ export function computeDoublesTeams(
   const standingById = new Map(standings.map((s) => [s.playerId, s]));
 
   const teamsMap = new Map();
-  const chronological = [...doublesMatches].sort((a, b) => {
-    const timeDiff = new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime();
-    return timeDiff !== 0 ? timeDiff : a.id - b.id;
-  });
+  const chronological = sortByTimestampAndId(doublesMatches, (m) => m.playedAt, false);
 
   const ensureTeam = (idA, idB) => {
     const [p1Id, p2Id] = normalizeTeamPair(idA, idB);
@@ -938,9 +953,7 @@ export function computeDoublesTeamRivalries(teamKey, doublesMatches = [], double
   const teamsByKey = new Map(doublesTeams.map((t) => [t.teamKey, t]));
   const oppMap = new Map();
 
-  const sorted = [...doublesMatches].sort(
-    (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
-  );
+  const sorted = sortByTimestampAndId(doublesMatches, (m) => m.playedAt, true);
 
   for (const m of sorted) {
     const k1 = m.team1Key || getTeamKey(m.team1Player1Id, m.team1Player2Id);
@@ -988,18 +1001,20 @@ export function computeDoublesTeamRivalries(teamKey, doublesMatches = [], double
     (a, b) =>
       b.totalMatches - a.totalMatches ||
       Math.abs(b.wins - b.losses) - Math.abs(a.wins - a.losses) ||
-      new Date(b.lastPlayedAt).getTime() - new Date(a.lastPlayedAt).getTime(),
+      toValidTimestamp(b.lastPlayedAt) - toValidTimestamp(a.lastPlayedAt),
   );
 }
 
 export function computeHeadToHead(playerAId, playerBId, matches) {
-  const relevant = matches
-    .filter(
+  const relevant = sortByTimestampAndId(
+    matches.filter(
       (m) =>
         (m.player1Id === playerAId && m.player2Id === playerBId) ||
         (m.player1Id === playerBId && m.player2Id === playerAId),
-    )
-    .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id);
+    ),
+    (m) => m.playedAt,
+    true,
+  );
 
   let winsA = 0;
   let winsB = 0;
@@ -1148,7 +1163,7 @@ export function computeStateRevision({
     .sort((a, b) => a.id - b.id)
     .map((c) => {
       const betsEntries = Object.entries(c.bets || {})
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([k, v]) => `${k}:${v?.playerId || ''}`)
         .join(',');
       return `${c.id}:${c.challengerId}-${c.challengedId}:${c.status}:${c.acceptanceStatus || 'pending'}:${c.matchId || ''}:${c.message || ''}:${betsEntries}`;
@@ -1156,7 +1171,7 @@ export function computeStateRevision({
     .join('|');
 
   const teamNamesDigest = Object.entries(teamNames || {})
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${k}=${v}`)
     .join('|');
 
@@ -1181,8 +1196,7 @@ export function buildChampionshipSnapshot({
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const challengeMatchMap = buildChallengeMatchMap(challenges);
 
-  const enrichedMatches = [...matches]
-    .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id)
+  const enrichedMatches = sortByTimestampAndId(matches, (m) => m.playedAt, true)
     .map((m) => {
       const p1 = playerMap.get(m.player1Id);
       const p2 = playerMap.get(m.player2Id);
@@ -1204,8 +1218,7 @@ export function buildChampionshipSnapshot({
       };
     });
 
-  const enrichedDoublesMatches = [...doublesMatches]
-    .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id)
+  const enrichedDoublesMatches = sortByTimestampAndId(doublesMatches, (m) => m.playedAt, true)
     .map((m) => {
       const t1p1 = playerMap.get(m.team1Player1Id);
       const t1p2 = playerMap.get(m.team1Player2Id);
@@ -1229,8 +1242,7 @@ export function buildChampionshipSnapshot({
       };
     });
 
-  const enrichedChallenges = [...challenges]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id)
+  const enrichedChallenges = sortByTimestampAndId(challenges, (c) => c.createdAt, true)
     .map((c) => {
       const challenger = playerMap.get(c.challengerId);
       const challenged = playerMap.get(c.challengedId);

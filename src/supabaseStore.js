@@ -231,6 +231,23 @@ export function createSupabaseStore({ url, key }) {
   const restBase = `${cleanUrl}/rest/v1`;
   let revCounter = 0;
   let cachedAuthSecretSeed = '';
+  const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
+  const baseHeaders = configCheck.valid
+    ? {
+        apikey: cleanKey,
+        'Content-Type': 'application/json',
+        ...(!cleanKey.startsWith('sb_') ? { Authorization: `Bearer ${cleanKey}` } : {}),
+      }
+    : null;
+
+  function buildAuthHeaders(prefer) {
+    if (!configCheck.valid) {
+      const err = new Error(configCheck.message);
+      err.status = 500;
+      throw err;
+    }
+    return prefer ? { ...baseHeaders, Prefer: prefer } : baseHeaders;
+  }
 
   async function getAuthSecretSeed() {
     if (cachedAuthSecretSeed) return cachedAuthSecretSeed;
@@ -260,27 +277,6 @@ export function createSupabaseStore({ url, key }) {
     } catch {
       return '';
     }
-  }
-
-  function buildAuthHeaders(prefer) {
-    const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
-    if (!configCheck.valid) {
-      const err = new Error(configCheck.message);
-      err.status = 500;
-      throw err;
-    }
-
-    const headers = {
-      apikey: cleanKey,
-      'Content-Type': 'application/json',
-    };
-    if (!cleanKey.startsWith('sb_')) {
-      headers.Authorization = `Bearer ${cleanKey}`;
-    }
-    if (prefer) {
-      headers.Prefer = prefer;
-    }
-    return headers;
   }
 
   async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
@@ -495,14 +491,15 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function deletePlayerPhoto(playerId, photoId) {
-    const player = await getPlayerById(playerId);
+    const [player, history] = await Promise.all([getPlayerById(playerId), getPhotoHistory()]);
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
-    const map = { ...(await getPhotoHistory()) };
+    const map = { ...history };
     const key = String(player.id);
     const list = Array.isArray(map[key]) ? [...map[key]] : [];
     let removedPhotoUrl = '';
+    const writeOps = [];
     if (photoId === `legacy_${player.id}`) {
       removedPhotoUrl = player.photoUrl || '';
     } else {
@@ -513,22 +510,33 @@ export function createSupabaseStore({ url, key }) {
       removedPhotoUrl = list[idx].photoUrl;
       list.splice(idx, 1);
       map[key] = list;
-      await writeSettingsJson('player_photo_history', map);
+      writeOps.push(writeSettingsJson('player_photo_history', map));
     }
+
+    let patchedRowPromise = null;
     if ((player.photoUrl || '') === removedPhotoUrl) {
       const nextPhotoUrl = list[0]?.photoUrl || '';
-      await restRequest(`/players?id=eq.${player.id}`, {
+      patchedRowPromise = restRequest(`/players?id=eq.${player.id}`, {
         method: 'PATCH',
         prefer: 'return=representation',
         body: { photo_url: nextPhotoUrl },
       });
+      writeOps.push(patchedRowPromise);
     }
-    await touchRevision();
-    return { player: await getPlayerById(player.id), deletedPhotoId: photoId };
+
+    const [patchedRows] = await Promise.all([
+      patchedRowPromise ? patchedRowPromise : Promise.resolve(null),
+      ...writeOps.filter((op) => op !== patchedRowPromise),
+      touchRevision(),
+    ]);
+    const updatedPlayer =
+      Array.isArray(patchedRows) && patchedRows[0] ? mapPlayerRow(patchedRows[0]) : player;
+    return { player: updatedPlayer, deletedPhotoId: photoId };
   }
 
   async function updatePlayer(id, patch) {
-    const player = await getPlayerById(id);
+    const existing = await listPlayers();
+    const player = existing.find((p) => p.id === Number(id));
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
@@ -547,7 +555,6 @@ export function createSupabaseStore({ url, key }) {
       nextPhotoUrl = checkedPhoto.photoUrl;
     }
 
-    const existing = await listPlayers();
     const targetKey = toNameKey(nextName);
     if (existing.some((p) => p.id !== player.id && toNameKey(p.name) === targetKey)) {
       return { error: `Já existe outro jogador chamado "${nextName}".`, status: 409 };
@@ -573,10 +580,12 @@ export function createSupabaseStore({ url, key }) {
           active: nextActive,
         },
       });
-      if (patch.photoUrl !== undefined && nextPhotoUrl) {
-        await recordPlayerPhotoHistory(player.id, nextPhotoUrl, patch.addedBy || null);
-      }
-      await touchRevision();
+      await Promise.all([
+        patch.photoUrl !== undefined && nextPhotoUrl
+          ? recordPlayerPhotoHistory(player.id, nextPhotoUrl, patch.addedBy || null)
+          : null,
+        touchRevision(),
+      ]);
       return { player: mapPlayerRow(rows[0]) };
     } catch (error) {
       if (error.pgCode === '23505') {
@@ -615,23 +624,31 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function deletePlayer(id) {
-    const player = await getPlayerById(id);
+    const numericId = Number(id);
+    const [player, related] = await Promise.all([
+      getPlayerById(id),
+      Number.isFinite(numericId)
+        ? restRequest(
+            `/matches?or=(player1_id.eq.${numericId},player2_id.eq.${numericId})&select=id`,
+          )
+        : Promise.resolve([]),
+    ]);
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
 
-    const related = await restRequest(
-      `/matches?or=(player1_id.eq.${player.id},player2_id.eq.${player.id})&select=id`,
-    );
     const removedMatches = Array.isArray(related) ? related.length : 0;
 
-    await restRequest(`/players?id=eq.${player.id}`, {
-      method: 'DELETE',
-      prefer: 'return=representation',
-    });
+    const [, attrMap] = await Promise.all([
+      restRequest(`/players?id=eq.${player.id}`, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      }),
+      removedMatches > 0 ? getMatchAttributionMap() : Promise.resolve(null),
+    ]);
 
-    if (removedMatches > 0) {
-      const attrMap = await getMatchAttributionMap();
+    let saveAttrPromise = null;
+    if (removedMatches > 0 && attrMap) {
       let changed = false;
       for (const rel of related) {
         if (attrMap[String(rel.id)]) {
@@ -639,10 +656,10 @@ export function createSupabaseStore({ url, key }) {
           changed = true;
         }
       }
-      if (changed) await saveMatchAttributionMap(attrMap);
+      if (changed) saveAttrPromise = saveMatchAttributionMap(attrMap);
     }
 
-    await touchRevision();
+    await Promise.all([saveAttrPromise, touchRevision()]);
 
     return { deleted: player, removedMatches };
   }
@@ -676,13 +693,20 @@ export function createSupabaseStore({ url, key }) {
     playedAt,
     addedBy = null,
   }) {
-    const settings = await getSettings();
+    const [settings, players, existingAttrMap] = await Promise.all([
+      getSettings(),
+      listPlayers(),
+      addedBy?.name ? getMatchAttributionMap() : Promise.resolve(null),
+    ]);
     const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
     if (!validation.valid) {
       return { error: validation.message, code: validation.code, status: 400 };
     }
 
-    const [p1, p2] = await Promise.all([getPlayerById(player1Id), getPlayerById(player2Id)]);
+    const id1 = Number(player1Id);
+    const id2 = Number(player2Id);
+    const p1 = players.find((p) => p.id === id1);
+    const p2 = players.find((p) => p.id === id2);
     if (!p1 || !p2) {
       return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
     }
@@ -707,24 +731,35 @@ export function createSupabaseStore({ url, key }) {
     const inserted = rows[0];
 
     let attrMap = null;
-    if (addedBy?.name) {
-      attrMap = await getMatchAttributionMap();
-      attrMap[String(inserted.id)] = {
-        userId: addedBy.userId ?? null,
-        name: normalizeName(addedBy.name),
+    if (addedBy?.name && existingAttrMap) {
+      attrMap = {
+        ...existingAttrMap,
+        [String(inserted.id)]: {
+          userId: addedBy.userId ?? null,
+          name: normalizeName(addedBy.name),
+        },
       };
-      await saveMatchAttributionMap(attrMap);
     }
 
-    await resolveOpenChallengesForMatch(p1.id, p2.id, Number(inserted.id)).catch(() => {});
-
-    await touchRevision();
+    await Promise.all([
+      attrMap ? saveMatchAttributionMap(attrMap) : null,
+      resolveOpenChallengesForMatch(p1.id, p2.id, Number(inserted.id)).catch(() => {}),
+      touchRevision(),
+    ]);
 
     return { match: mapMatchRow(inserted, attrMap) };
   }
 
   async function updateMatch(id, patch) {
-    const current = await getMatchById(id);
+    const [matchRows, attrMap, settings, players] = await Promise.all([
+      restRequest(
+        `/matches?id=eq.${Number(id)}&select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&limit=1`,
+      ),
+      getMatchAttributionMap(),
+      getSettings(),
+      listPlayers(),
+    ]);
+    const current = matchRows && matchRows.length > 0 ? mapMatchRow(matchRows[0], attrMap) : null;
     if (!current) {
       return { error: 'Partida não encontrada.', status: 404 };
     }
@@ -733,7 +768,6 @@ export function createSupabaseStore({ url, key }) {
     const nextPlayer2Id = patch.player2Id ?? current.player2Id;
     const nextScore1 = patch.score1 ?? current.score1;
     const nextScore2 = patch.score2 ?? current.score2;
-    const settings = await getSettings();
 
     const validation = validateMatchInput({
       player1Id: nextPlayer1Id,
@@ -746,10 +780,10 @@ export function createSupabaseStore({ url, key }) {
       return { error: validation.message, code: validation.code, status: 400 };
     }
 
-    const [p1, p2] = await Promise.all([
-      getPlayerById(nextPlayer1Id),
-      getPlayerById(nextPlayer2Id),
-    ]);
+    const id1 = Number(nextPlayer1Id);
+    const id2 = Number(nextPlayer2Id);
+    const p1 = players.find((p) => p.id === id1);
+    const p2 = players.find((p) => p.id === id2);
     if (!p1 || !p2) {
       return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
     }
@@ -763,44 +797,50 @@ export function createSupabaseStore({ url, key }) {
     const nextNotes =
       patch.notes !== undefined ? String(patch.notes ?? '').trim().slice(0, 120) : current.notes;
 
-    const [rows, attrMap] = await Promise.all([
-      restRequest(`/matches?id=eq.${current.id}`, {
-        method: 'PATCH',
-        prefer: 'return=representation',
-        body: {
-          player1_id: p1.id,
-          player2_id: p2.id,
-          score1: validation.score1,
-          score2: validation.score2,
-          notes: nextNotes,
-          played_at: normalizedPlayedAt,
-        },
-      }),
-      getMatchAttributionMap(),
-    ]);
+    const rows = await restRequest(`/matches?id=eq.${current.id}`, {
+      method: 'PATCH',
+      prefer: 'return=representation',
+      body: {
+        player1_id: p1.id,
+        player2_id: p2.id,
+        score1: validation.score1,
+        score2: validation.score2,
+        notes: nextNotes,
+        played_at: normalizedPlayedAt,
+      },
+    });
     await touchRevision();
 
     return { match: mapMatchRow(rows[0], attrMap) };
   }
 
   async function deleteMatch(id) {
-    const current = await getMatchById(id);
+    const [matchRows, attrMap] = await Promise.all([
+      restRequest(
+        `/matches?id=eq.${Number(id)}&select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&limit=1`,
+      ),
+      getMatchAttributionMap(),
+    ]);
+    const current = matchRows && matchRows.length > 0 ? mapMatchRow(matchRows[0], attrMap) : null;
     if (!current) {
       return { error: 'Partida não encontrada.', status: 404 };
     }
 
-    await restRequest(`/matches?id=eq.${current.id}`, {
-      method: 'DELETE',
-      prefer: 'return=representation',
-    });
-
-    const attrMap = await getMatchAttributionMap();
+    let saveAttrPromise = null;
     if (attrMap[String(current.id)]) {
-      delete attrMap[String(current.id)];
-      await saveMatchAttributionMap(attrMap);
+      const nextAttr = { ...attrMap };
+      delete nextAttr[String(current.id)];
+      saveAttrPromise = saveMatchAttributionMap(nextAttr);
     }
 
-    await touchRevision();
+    await Promise.all([
+      restRequest(`/matches?id=eq.${current.id}`, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      }),
+      saveAttrPromise,
+      touchRevision(),
+    ]);
 
     return { deleted: current };
   }
@@ -810,8 +850,7 @@ export function createSupabaseStore({ url, key }) {
       method: 'DELETE',
       prefer: 'return=representation',
     });
-    await saveMatchAttributionMap({});
-    await touchRevision();
+    await Promise.all([saveMatchAttributionMap({}), touchRevision()]);
     return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
   }
 
@@ -900,7 +939,11 @@ export function createSupabaseStore({ url, key }) {
     playedAt,
     addedBy = null,
   }) {
-    const settings = await getSettings();
+    const [settings, players, existingAttrMap] = await Promise.all([
+      getSettings(),
+      listPlayers(),
+      addedBy?.name ? readSettingsJson('doubles_attribution', {}) : Promise.resolve(null),
+    ]);
     const validation = validateDoublesMatchInput({
       team1Player1Id,
       team1Player2Id,
@@ -915,8 +958,8 @@ export function createSupabaseStore({ url, key }) {
     }
 
     const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
-    const playersList = await Promise.all(ids.map((id) => getPlayerById(id)));
-    if (playersList.some((p) => !p)) {
+    const playerIdSet = new Set(players.map((p) => p.id));
+    if (ids.some((pid) => !playerIdSet.has(pid))) {
       return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
     }
 
@@ -944,16 +987,20 @@ export function createSupabaseStore({ url, key }) {
       });
       const inserted = rows[0];
       let attrMap = null;
-      if (addedBy?.name) {
-        attrMap = await readSettingsJson('doubles_attribution', {});
-        attrMap[String(inserted.id)] = {
-          userId: addedBy.userId ?? null,
-          name: normalizeName(addedBy.name),
+      if (addedBy?.name && existingAttrMap) {
+        attrMap = {
+          ...existingAttrMap,
+          [String(inserted.id)]: {
+            userId: addedBy.userId ?? null,
+            name: normalizeName(addedBy.name),
+          },
         };
-        await writeSettingsJson('doubles_attribution', attrMap).catch(() => {});
       }
-      await applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name);
-      await touchRevision();
+      await Promise.all([
+        attrMap ? writeSettingsJson('doubles_attribution', attrMap).catch(() => {}) : null,
+        applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name),
+        touchRevision(),
+      ]);
       return { doublesMatch: mapDoublesMatchRow(inserted, attrMap) };
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
@@ -975,15 +1022,21 @@ export function createSupabaseStore({ url, key }) {
         addedByName: addedBy?.name ? normalizeName(addedBy.name) : '',
       };
       arr.unshift(item);
-      await writeSettingsJson('doubles_matches_store', arr);
-      await applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name);
-      await touchRevision();
+      await Promise.all([
+        writeSettingsJson('doubles_matches_store', arr),
+        applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], team1Name, team2Name),
+        touchRevision(),
+      ]);
       return { doublesMatch: item };
     }
   }
 
   async function updateDoublesMatch(id, patch) {
-    const all = await listDoublesMatches();
+    const [all, settings, players] = await Promise.all([
+      listDoublesMatches(),
+      getSettings(),
+      listPlayers(),
+    ]);
     const current = all.find((m) => m.id === Number(id));
     if (!current) {
       return { error: 'Partida de duplas não encontrada.', status: 404 };
@@ -995,7 +1048,6 @@ export function createSupabaseStore({ url, key }) {
     const nextT2P2 = patch.team2Player2Id ?? current.team2Player2Id;
     const nextScore1 = patch.score1 ?? current.score1;
     const nextScore2 = patch.score2 ?? current.score2;
-    const settings = await getSettings();
 
     const validation = validateDoublesMatchInput({
       team1Player1Id: nextT1P1,
@@ -1011,8 +1063,8 @@ export function createSupabaseStore({ url, key }) {
     }
 
     const ids = [nextT1P1, nextT1P2, nextT2P1, nextT2P2].map(Number);
-    const playersList = await Promise.all(ids.map((pid) => getPlayerById(pid)));
-    if (playersList.some((p) => !p)) {
+    const playerIdSet = new Set(players.map((p) => p.id));
+    if (ids.some((pid) => !playerIdSet.has(pid))) {
       return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
     }
 
@@ -1043,15 +1095,10 @@ export function createSupabaseStore({ url, key }) {
         }),
         readSettingsJson('doubles_attribution', {}),
       ]);
-      await applyTeamNamesUpdate(
-        ids[0],
-        ids[1],
-        ids[2],
-        ids[3],
-        patch.team1Name,
-        patch.team2Name,
-      );
-      await touchRevision();
+      await Promise.all([
+        applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], patch.team1Name, patch.team2Name),
+        touchRevision(),
+      ]);
       return { doublesMatch: mapDoublesMatchRow(rows[0], attrMap) };
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
@@ -1070,16 +1117,11 @@ export function createSupabaseStore({ url, key }) {
         notes: nextNotes,
         playedAt: normalizedPlayedAt,
       };
-      await writeSettingsJson('doubles_matches_store', arr);
-      await applyTeamNamesUpdate(
-        ids[0],
-        ids[1],
-        ids[2],
-        ids[3],
-        patch.team1Name,
-        patch.team2Name,
-      );
-      await touchRevision();
+      await Promise.all([
+        writeSettingsJson('doubles_matches_store', arr),
+        applyTeamNamesUpdate(ids[0], ids[1], ids[2], ids[3], patch.team1Name, patch.team2Name),
+        touchRevision(),
+      ]);
       return { doublesMatch: arr[idx] };
     }
   }
@@ -1101,8 +1143,7 @@ export function createSupabaseStore({ url, key }) {
       if (!isMissingRelationError(error)) throw error;
       const list = await readSettingsJson('doubles_matches_store', []);
       const arr = (Array.isArray(list) ? list : []).filter((m) => Number(m.id) !== current.id);
-      await writeSettingsJson('doubles_matches_store', arr);
-      await touchRevision();
+      await Promise.all([writeSettingsJson('doubles_matches_store', arr), touchRevision()]);
       return { deleted: current };
     }
   }
@@ -1113,15 +1154,16 @@ export function createSupabaseStore({ url, key }) {
         method: 'DELETE',
         prefer: 'return=representation',
       });
-      await writeSettingsJson('doubles_attribution', {}).catch(() => {});
-      await touchRevision();
+      await Promise.all([
+        writeSettingsJson('doubles_attribution', {}).catch(() => {}),
+        touchRevision(),
+      ]);
       return { removedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 };
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
       const list = await readSettingsJson('doubles_matches_store', []);
       const count = Array.isArray(list) ? list.length : 0;
-      await writeSettingsJson('doubles_matches_store', []);
-      await touchRevision();
+      await Promise.all([writeSettingsJson('doubles_matches_store', []), touchRevision()]);
       return { removedCount: count };
     }
   }
@@ -1160,22 +1202,34 @@ export function createSupabaseStore({ url, key }) {
 
   async function resolveOpenChallengesForMatch(p1Id, p2Id, matchId) {
     const now = new Date().toISOString();
-    const respMap = await readSettingsJson('challenge_responses', {});
+    const respMapPromise = readSettingsJson('challenge_responses', {});
+    let respMap = {};
     try {
-      const openRows = await restRequest(
-        `/challenges?status=eq.open&or=(and(challenger_id.eq.${p1Id},challenged_id.eq.${p2Id}),and(challenger_id.eq.${p2Id},challenged_id.eq.${p1Id}))&select=id`,
-      );
+      const [loadedRespMap, openRows] = await Promise.all([
+        respMapPromise,
+        restRequest(
+          `/challenges?status=eq.open&or=(and(challenger_id.eq.${p1Id},challenged_id.eq.${p2Id}),and(challenger_id.eq.${p2Id},challenged_id.eq.${p1Id}))&select=id`,
+        ),
+      ]);
+      respMap = loadedRespMap;
       if (Array.isArray(openRows) && openRows.length > 0) {
-        for (const row of openRows) {
-          if (respMap?.[String(row.id)]?.acceptanceStatus !== 'accepted') continue;
-          await restRequest(`/challenges?id=eq.${row.id}`, {
-            method: 'PATCH',
-            body: { status: 'completed', match_id: matchId, resolved_at: now },
-          });
+        const acceptedRows = openRows.filter(
+          (row) => respMap?.[String(row.id)]?.acceptanceStatus === 'accepted',
+        );
+        if (acceptedRows.length > 0) {
+          await Promise.all(
+            acceptedRows.map((row) =>
+              restRequest(`/challenges?id=eq.${row.id}`, {
+                method: 'PATCH',
+                body: { status: 'completed', match_id: matchId, resolved_at: now },
+              }),
+            ),
+          );
         }
       }
     } catch (error) {
       if (!isMissingRelationError(error)) return;
+      respMap = await respMapPromise;
       const list = await readSettingsJson('challenges_store', []);
       if (!Array.isArray(list) || list.length === 0) return;
       let changed = false;
@@ -1205,15 +1259,17 @@ export function createSupabaseStore({ url, key }) {
     if (!validation.valid) {
       return { error: validation.message, status: 400 };
     }
-    const [p1, p2] = await Promise.all([
-      getPlayerById(validation.challengerId),
-      getPlayerById(validation.challengedId),
+    const [players, existing, existingAttrMap] = await Promise.all([
+      listPlayers(),
+      listChallenges(),
+      addedBy?.name ? readSettingsJson('challenges_attribution', {}) : Promise.resolve(null),
     ]);
+    const p1 = players.find((p) => p.id === validation.challengerId);
+    const p2 = players.find((p) => p.id === validation.challengedId);
     if (!p1 || !p2) {
       return { error: 'Jogador não encontrado para o desafio.', status: 404 };
     }
 
-    const existing = await listChallenges();
     const openMatch = existing.find(
       (c) =>
         c.status === 'open' &&
@@ -1240,15 +1296,19 @@ export function createSupabaseStore({ url, key }) {
       });
       const inserted = rows[0];
       let attrMap = null;
-      if (addedBy?.name) {
-        attrMap = await readSettingsJson('challenges_attribution', {});
-        attrMap[String(inserted.id)] = {
-          userId: addedBy.userId ?? null,
-          name: normalizeName(addedBy.name),
+      if (addedBy?.name && existingAttrMap) {
+        attrMap = {
+          ...existingAttrMap,
+          [String(inserted.id)]: {
+            userId: addedBy.userId ?? null,
+            name: normalizeName(addedBy.name),
+          },
         };
-        await writeSettingsJson('challenges_attribution', attrMap).catch(() => {});
       }
-      await touchRevision();
+      await Promise.all([
+        attrMap ? writeSettingsJson('challenges_attribution', attrMap).catch(() => {}) : null,
+        touchRevision(),
+      ]);
       return { challenge: mapChallengeRow(inserted, attrMap) };
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
@@ -1272,10 +1332,51 @@ export function createSupabaseStore({ url, key }) {
         respondedByName: '',
       };
       arr.unshift(item);
-      await writeSettingsJson('challenges_store', arr);
-      await touchRevision();
+      await Promise.all([writeSettingsJson('challenges_store', arr), touchRevision()]);
       return { challenge: item };
     }
+  }
+
+  async function persistChallengeResponse(
+    challengeId,
+    entry,
+    patchBody,
+    { fallbackPatchBody = null } = {},
+  ) {
+    const respMap = await readSettingsJson('challenge_responses', {});
+    const safeMap =
+      respMap && typeof respMap === 'object' && !Array.isArray(respMap) ? { ...respMap } : {};
+    safeMap[String(challengeId)] = entry;
+
+    async function patchChallengeRow() {
+      try {
+        await restRequest(`/challenges?id=eq.${challengeId}`, {
+          method: 'PATCH',
+          body: patchBody,
+        });
+      } catch (error) {
+        if (isMissingRelationError(error)) {
+          const list = await readSettingsJson('challenges_store', []);
+          const arr = Array.isArray(list) ? list : [];
+          const idx = arr.findIndex((c) => Number(c.id) === challengeId);
+          if (idx !== -1) {
+            Object.assign(arr[idx], entry);
+            await writeSettingsJson('challenges_store', arr);
+          }
+        } else if (fallbackPatchBody) {
+          await restRequest(`/challenges?id=eq.${challengeId}`, {
+            method: 'PATCH',
+            body: fallbackPatchBody,
+          }).catch(() => {});
+        }
+      }
+    }
+
+    await Promise.all([
+      writeSettingsJson('challenge_responses', safeMap),
+      patchChallengeRow(),
+    ]);
+    await touchRevision();
   }
 
   async function acceptChallenge(id, respondedBy = null) {
@@ -1291,34 +1392,16 @@ export function createSupabaseStore({ url, key }) {
       return { error: 'Este desafio já foi aceito.', status: 400 };
     }
     const now = new Date().toISOString();
-    const respMap = await readSettingsJson('challenge_responses', {});
-    const safeMap =
-      respMap && typeof respMap === 'object' && !Array.isArray(respMap) ? { ...respMap } : {};
     const entry = {
       acceptanceStatus: 'accepted',
       acceptedAt: now,
       respondedByUserId: respondedBy?.userId ?? null,
       respondedByName: respondedBy?.name ? normalizeName(respondedBy.name) : '',
     };
-    safeMap[String(current.id)] = entry;
-    await writeSettingsJson('challenge_responses', safeMap);
-
-    // Best-effort native column update when migration has been applied
-    await restRequest(`/challenges?id=eq.${current.id}`, {
-      method: 'PATCH',
-      body: { acceptance_status: 'accepted', accepted_at: now },
-    }).catch(async () => {
-      const list = await readSettingsJson('challenges_store', []);
-      if (Array.isArray(list)) {
-        const idx = list.findIndex((c) => Number(c.id) === current.id);
-        if (idx !== -1) {
-          Object.assign(list[idx], entry);
-          await writeSettingsJson('challenges_store', list);
-        }
-      }
+    await persistChallengeResponse(current.id, entry, {
+      acceptance_status: 'accepted',
+      accepted_at: now,
     });
-
-    await touchRevision();
     return { challenge: { ...current, ...entry } };
   }
 
@@ -1338,9 +1421,6 @@ export function createSupabaseStore({ url, key }) {
       };
     }
     const now = new Date().toISOString();
-    const respMap = await readSettingsJson('challenge_responses', {});
-    const safeMap =
-      respMap && typeof respMap === 'object' && !Array.isArray(respMap) ? { ...respMap } : {};
     const entry = {
       status: 'declined',
       acceptanceStatus: 'declined',
@@ -1348,33 +1428,12 @@ export function createSupabaseStore({ url, key }) {
       respondedByUserId: respondedBy?.userId ?? null,
       respondedByName: respondedBy?.name ? normalizeName(respondedBy.name) : '',
     };
-    safeMap[String(current.id)] = entry;
-    await writeSettingsJson('challenge_responses', safeMap);
-
-    try {
-      await restRequest(`/challenges?id=eq.${current.id}`, {
-        method: 'PATCH',
-        body: { status: 'declined', resolved_at: now },
-      });
-    } catch (error) {
-      if (isMissingRelationError(error)) {
-        const list = await readSettingsJson('challenges_store', []);
-        const arr = Array.isArray(list) ? list : [];
-        const idx = arr.findIndex((c) => Number(c.id) === current.id);
-        if (idx !== -1) {
-          Object.assign(arr[idx], entry);
-          await writeSettingsJson('challenges_store', arr);
-        }
-      } else {
-        // Fallback if Supabase check constraint only permits open/completed/cancelled
-        await restRequest(`/challenges?id=eq.${current.id}`, {
-          method: 'PATCH',
-          body: { status: 'cancelled', resolved_at: now },
-        }).catch(() => {});
-      }
-    }
-
-    await touchRevision();
+    await persistChallengeResponse(
+      current.id,
+      entry,
+      { status: 'declined', resolved_at: now },
+      { fallbackPatchBody: { status: 'cancelled', resolved_at: now } },
+    );
     return { challenge: { ...current, ...entry } };
   }
 
@@ -1407,43 +1466,51 @@ export function createSupabaseStore({ url, key }) {
       if (idx === -1) return { error: 'Desafio não encontrado.', status: 404 };
       arr[idx].status = 'cancelled';
       arr[idx].resolvedAt = now;
-      await writeSettingsJson('challenges_store', arr);
-      await touchRevision();
+      await Promise.all([writeSettingsJson('challenges_store', arr), touchRevision()]);
       return { challenge: arr[idx] };
     }
   }
 
   async function deleteChallenge(id) {
-    const all = await listChallenges();
+    const [all, betsMap] = await Promise.all([
+      listChallenges(),
+      readSettingsJson('challenge_bets', {}),
+    ]);
     const current = all.find((c) => c.id === Number(id));
     if (!current) {
       return { error: 'Desafio não encontrado.', status: 404 };
     }
-    const betsMap = await readSettingsJson('challenge_bets', {});
+    let saveBetsPromise = null;
     if (betsMap && typeof betsMap === 'object' && betsMap[String(current.id)]) {
       const nextBets = { ...betsMap };
       delete nextBets[String(current.id)];
-      await writeSettingsJson('challenge_bets', nextBets).catch(() => {});
+      saveBetsPromise = writeSettingsJson('challenge_bets', nextBets).catch(() => {});
     }
     try {
-      await restRequest(`/challenges?id=eq.${current.id}`, {
-        method: 'DELETE',
-        prefer: 'return=representation',
-      });
+      await Promise.all([
+        restRequest(`/challenges?id=eq.${current.id}`, {
+          method: 'DELETE',
+          prefer: 'return=representation',
+        }),
+        saveBetsPromise,
+      ]);
       await touchRevision();
       return { deleted: current };
     } catch (error) {
       if (!isMissingRelationError(error)) throw error;
       const list = await readSettingsJson('challenges_store', []);
       const arr = (Array.isArray(list) ? list : []).filter((c) => Number(c.id) !== current.id);
-      await writeSettingsJson('challenges_store', arr);
+      await Promise.all([writeSettingsJson('challenges_store', arr), saveBetsPromise]);
       await touchRevision();
       return { deleted: current };
     }
   }
 
   async function betOnChallenge(id, { winnerId, voter }) {
-    const all = await listChallenges();
+    const [all, betsMap] = await Promise.all([
+      listChallenges(),
+      readSettingsJson('challenge_bets', {}),
+    ]);
     const current = all.find((c) => c.id === Number(id));
     if (!current) {
       return { error: 'Desafio não encontrado.', status: 404 };
@@ -1460,7 +1527,6 @@ export function createSupabaseStore({ url, key }) {
       return { error: 'Identificação do usuário necessária para apostar.', status: 400 };
     }
 
-    const betsMap = await readSettingsJson('challenge_bets', {});
     const safeMap = betsMap && typeof betsMap === 'object' && !Array.isArray(betsMap) ? { ...betsMap } : {};
     const key = String(current.id);
     const currentBets = safeMap[key] && typeof safeMap[key] === 'object' ? { ...safeMap[key] } : {};
@@ -1470,8 +1536,7 @@ export function createSupabaseStore({ url, key }) {
       votedAt: new Date().toISOString(),
     };
     safeMap[key] = currentBets;
-    await writeSettingsJson('challenge_bets', safeMap);
-    await touchRevision();
+    await Promise.all([writeSettingsJson('challenge_bets', safeMap), touchRevision()]);
     return { challenge: { ...current, bets: currentBets } };
   }
 

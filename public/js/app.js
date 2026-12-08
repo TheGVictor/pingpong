@@ -56,6 +56,9 @@ let currentUser = null;
 let currentFacts = [];
 let activeModal = null;
 let lastSyncStatus = null;
+let lastHeaderSignature = '';
+let lastFeedAppState = null;
+let lastFeedsKey = '';
 let activeMode = 'singles';
 let periodFilter = { period: 'global', offset: 0 };
 let playerSortMode = 'points';
@@ -122,6 +125,10 @@ function updateHeader() {
   const overtimeLossBonus = Number(settings.overtimeLossBonus ?? 1);
   const winTotal = Number(settings.pointsPerWin ?? 3) + participation;
   const deuceTotal = participation + overtimeLossBonus;
+  const headerSig = `${settings.championshipName}|${target}|${winTotal}|${participation}|${deuceTotal}|${Boolean(settings.winByTwo)}`;
+  if (headerSig === lastHeaderSignature) return;
+  lastHeaderSignature = headerSig;
+
   const ptsCopy =
     overtimeLossBonus > 0
       ? `V +${winTotal} • ${target - 1}×${target - 1}+ +${deuceTotal} • D +${participation}`
@@ -136,6 +143,13 @@ function updateHeader() {
 
 function renderLiveFeeds({ jumpToFresh = false, viewState = appState, bounds = null } = {}) {
   if (!viewState) return;
+  const nextFeedsKey = `${activeMode}|${bounds?.period || 'global'}:${bounds?.startMs ?? ''}:${bounds?.endMs ?? ''}|${viewState.revision || ''}`;
+  if (!jumpToFresh && lastFeedAppState === appState && lastFeedsKey === nextFeedsKey) {
+    return;
+  }
+  lastFeedAppState = appState;
+  lastFeedsKey = nextFeedsKey;
+
   currentFacts =
     activeMode === 'doubles'
       ? generateDoublesFacts(viewState, bounds)
@@ -208,8 +222,21 @@ function renderApp({ jumpToFresh = false } = {}) {
       state: viewState,
       uiState: doublesUiState,
       onUiStateChange: (patch) => {
+        const active = document.activeElement;
+        const preserveSearchFocus = active?.id === 'doubles-player-search';
+        const selStart = preserveSearchFocus ? active.selectionStart : null;
+        const selEnd = preserveSearchFocus ? active.selectionEnd : null;
         doublesUiState = { ...doublesUiState, ...patch };
         renderApp();
+        if (preserveSearchFocus) {
+          const nextInput = mainContent.querySelector('#doubles-player-search');
+          if (nextInput) {
+            nextInput.focus({ preventScroll: true });
+            if (typeof selStart === 'number' && typeof selEnd === 'number') {
+              nextInput.setSelectionRange(selStart, selEnd);
+            }
+          }
+        }
       },
       onOpenNewDoublesMatch: (opts) => handleOpenDoublesMatchModal(opts),
       onOpenTeamModal: (teamKey) => handleOpenDoublesTeamModal(teamKey),

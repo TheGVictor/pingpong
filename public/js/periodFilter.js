@@ -1,9 +1,11 @@
 import {
-  buildChampionshipSnapshot,
+  compareNamesPt,
   computeDoublesStandings,
   computeDoublesTeams,
   computeStandings,
 } from './domain.js';
+
+const filteredStateCache = new WeakMap();
 
 const MONTH_NAMES_PT = [
   'Jan',
@@ -165,14 +167,26 @@ export function buildFilteredViewState(appState, { period = 'global', offset = 0
     return { viewState: appState, bounds };
   }
 
+  let cacheByBounds = filteredStateCache.get(appState);
+  if (!cacheByBounds) {
+    cacheByBounds = new Map();
+    filteredStateCache.set(appState, cacheByBounds);
+  }
+  const cacheKey = `${bounds.period}:${bounds.startMs}:${bounds.endMs}`;
+  const cachedView = cacheByBounds.get(cacheKey);
+  if (cachedView) {
+    return { viewState: cachedView, bounds };
+  }
+
   const players = appState.players || [];
   const settings = appState.settings;
+  const challenges = appState.challenges || [];
   const filteredMatches = (appState.matches || []).filter((m) => isMatchInBounds(m, bounds));
   const filteredDoubles = (appState.doublesMatches || []).filter((m) =>
     isMatchInBounds(m, bounds),
   );
 
-  const standings = computeStandings(players, filteredMatches, settings);
+  const standings = computeStandings(players, filteredMatches, settings, { challenges });
   const standingsById = new Map(standings.map((row) => [row.playerId, row]));
 
   const doublesStandings = computeDoublesStandings(players, filteredDoubles, settings);
@@ -208,6 +222,12 @@ export function buildFilteredViewState(appState, { period = 'global', offset = 0
     doublesTeams,
   };
 
+  if (cacheByBounds.size >= 16) {
+    const firstKey = cacheByBounds.keys().next().value;
+    cacheByBounds.delete(firstKey);
+  }
+  cacheByBounds.set(cacheKey, viewState);
+
   return { viewState, bounds };
 }
 
@@ -225,7 +245,7 @@ export const PLAYER_SORT_OPTIONS = Object.freeze([
  * Sort players according to the selected ranking/fun mode, keeping active players first.
  */
 export function sortPlayersByMode(players = [], standingById = new Map(), sortMode = 'points') {
-  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  const byName = (a, b) => compareNamesPt(a.name, b.name);
   const getStats = (p) => standingById.get(p.id) || p;
 
   return [...players].sort((a, b) => {

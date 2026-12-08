@@ -6,6 +6,19 @@ import {
 } from '../src/supabaseStore.js';
 import { createUpstashStore, getUpstashConfig } from '../src/upstashStore.js';
 
+const SUPABASE_STORE_CACHE = new Map();
+
+function getCachedSupabaseStore(config) {
+  const key = `${config.url}\n${config.key}`;
+  let store = SUPABASE_STORE_CACHE.get(key);
+  if (!store) {
+    if (SUPABASE_STORE_CACHE.size >= 8) SUPABASE_STORE_CACHE.clear();
+    store = createSupabaseStore(config);
+    SUPABASE_STORE_CACHE.set(key, store);
+  }
+  return store;
+}
+
 function resolveRequestUrl(req) {
   const host = req.headers.host || 'localhost';
   const rawUrl = new URL(req.url || '/', `https://${host}`);
@@ -56,7 +69,7 @@ export default async function handler(req, res) {
   let store = null;
   let realtime = null;
   if (supabaseConfig) {
-    store = createSupabaseStore(supabaseConfig);
+    store = getCachedSupabaseStore(supabaseConfig);
     realtime = getSupabaseRealtimeConfig() || { mode: 'poll', pollMs: 1500 };
   } else if (upstashConfig) {
     store = createUpstashStore(upstashConfig);

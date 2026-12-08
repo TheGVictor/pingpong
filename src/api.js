@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import {
   buildSessionCookieHeader,
   clearAuthFailures,
@@ -23,6 +24,9 @@ import {
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const GZIP_MIN_BYTES = 1024;
+const stateCacheByDb = new WeakMap();
+const inFlightStateByDb = new WeakMap();
 
 export const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
@@ -31,15 +35,34 @@ export const SECURITY_HEADERS = Object.freeze({
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
 });
 
-function sendJson(res, status, payload, extraHeaders = {}) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
+function acceptsGzip(req) {
+  const header = req?.headers?.['accept-encoding'];
+  return typeof header === 'string' && /\bgzip\b/i.test(header);
+}
+
+function sendSerializedJson(res, status, bodyStr, extraHeaders = {}, req = null, gzipBuf = null) {
+  const baseHeaders = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...SECURITY_HEADERS,
     ...extraHeaders,
-  });
-  res.end(body);
+  };
+  if (req && acceptsGzip(req) && bodyStr.length >= GZIP_MIN_BYTES) {
+    const compressed = gzipBuf || zlib.gzipSync(Buffer.from(bodyStr, 'utf8'));
+    res.writeHead(status, {
+      ...baseHeaders,
+      'Content-Encoding': 'gzip',
+      Vary: baseHeaders.Vary ? baseHeaders.Vary : 'Accept-Encoding',
+    });
+    res.end(compressed);
+    return;
+  }
+  res.writeHead(status, baseHeaders);
+  res.end(bodyStr);
+}
+
+function sendJson(res, status, payload, extraHeaders = {}, req = null) {
+  sendSerializedJson(res, status, JSON.stringify(payload), extraHeaders, req);
 }
 
 function sanitizeJsonObject(value) {
@@ -142,34 +165,139 @@ function parsePositiveId(segment) {
 /**
  * Assemble complete championship state snapshot for the frontend.
  */
+function getStateOptionsKey(options) {
+  return options?.realtime ? JSON.stringify(options.realtime) : '';
+}
+
+function invalidateStateCache(db) {
+  if (db && typeof db === 'object') {
+    stateCacheByDb.delete(db);
+  }
+}
+
+function etagMatches(headerValue, etag) {
+  if (!headerValue || !etag) return false;
+  const target = String(headerValue).trim();
+  if (target === '*') return true;
+  return target.split(',').some((part) => part.trim().replace(/^W\//i, '') === etag);
+}
+
+async function resolveFastRevision(db) {
+  if (typeof db?.getRevision !== 'function') return null;
+  try {
+    return await db.getRevision();
+  } catch {
+    return null;
+  }
+}
+
+function createStateEntry(state, dbRevision) {
+  const etag = state?.revision ? `"${state.revision}"` : '';
+  let jsonStr = null;
+  let gzipBuf = null;
+  return {
+    revision: dbRevision || null,
+    state,
+    etag,
+    getJson() {
+      if (jsonStr === null) {
+        jsonStr = JSON.stringify(state);
+      }
+      return jsonStr;
+    },
+    getGzip() {
+      const str = this.getJson();
+      if (gzipBuf === null && str.length >= GZIP_MIN_BYTES) {
+        gzipBuf = zlib.gzipSync(Buffer.from(str, 'utf8'));
+      }
+      return gzipBuf;
+    },
+  };
+}
+
+async function getOrBuildStateEntry(db, options = {}, { knownRevision = undefined } = {}) {
+  const optionsKey = getStateOptionsKey(options);
+  let dbCache = db && typeof db === 'object' ? stateCacheByDb.get(db) : null;
+  const cached = dbCache?.get(optionsKey) || null;
+
+  let fastRev = knownRevision;
+  if (cached && cached.revision && fastRev === undefined) {
+    fastRev = await resolveFastRevision(db);
+  }
+  if (cached && cached.revision && fastRev && fastRev === cached.revision) {
+    return cached;
+  }
+
+  let inFlightMap = db && typeof db === 'object' ? inFlightStateByDb.get(db) : null;
+  const existingPromise = inFlightMap?.get(optionsKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const buildPromise = (async () => {
+    const revPromise =
+      fastRev !== undefined
+        ? Promise.resolve(fastRev)
+        : resolveFastRevision(db);
+
+    const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, dbRevision] =
+      await Promise.all([
+        db.getSettings(),
+        db.listPlayers(),
+        db.listMatches(),
+        typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
+        typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
+        typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
+        typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
+        revPromise,
+      ]);
+
+    const snapshot = buildChampionshipSnapshot({
+      settings,
+      players,
+      matches,
+      doublesMatches,
+      challenges,
+      teamNames,
+      photoHistory,
+      storageMode: db.storageMode || 'sqlite',
+      revision: dbRevision || undefined,
+    });
+
+    const payload = options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
+    const entry = createStateEntry(payload, dbRevision);
+
+    if (db && typeof db === 'object' && dbRevision) {
+      if (!dbCache) {
+        dbCache = new Map();
+        stateCacheByDb.set(db, dbCache);
+      }
+      dbCache.set(optionsKey, entry);
+    }
+    return entry;
+  })();
+
+  if (db && typeof db === 'object') {
+    if (!inFlightMap) {
+      inFlightMap = new Map();
+      inFlightStateByDb.set(db, inFlightMap);
+    }
+    inFlightMap.set(optionsKey, buildPromise);
+    try {
+      return await buildPromise;
+    } finally {
+      if (inFlightMap.get(optionsKey) === buildPromise) {
+        inFlightMap.delete(optionsKey);
+      }
+    }
+  }
+
+  return buildPromise;
+}
+
 export async function buildStatePayload(db, options = {}) {
-  const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, dbRevision] =
-    await Promise.all([
-      db.getSettings(),
-      db.listPlayers(),
-      db.listMatches(),
-      typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
-      typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
-      typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
-      typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
-      Promise.resolve()
-        .then(() => (typeof db.getRevision === 'function' ? db.getRevision() : null))
-        .catch(() => null),
-    ]);
-
-  const snapshot = buildChampionshipSnapshot({
-    settings,
-    players,
-    matches,
-    doublesMatches,
-    challenges,
-    teamNames,
-    photoHistory,
-    storageMode: db.storageMode || 'sqlite',
-    revision: dbRevision || undefined,
-  });
-
-  return options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
+  const entry = await getOrBuildStateEntry(db, options);
+  return entry.state;
 }
 
 async function sendMutationState(
@@ -180,7 +308,9 @@ async function sendMutationState(
   options,
   reason,
   extraHeaders = {},
+  req = null,
 ) {
+  invalidateStateCache(db);
   const state = await buildStatePayload(db, options);
   const eventPayload = {
     reason,
@@ -197,7 +327,7 @@ async function sendMutationState(
       : Promise.resolve(),
   ]);
 
-  sendJson(res, status, { ...extraPayload, state }, extraHeaders);
+  sendJson(res, status, { ...extraPayload, state }, extraHeaders, req);
 }
 
 /**
@@ -346,6 +476,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           state: await buildStatePayload(db, options),
         },
         { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+        req,
       );
       return true;
     }
@@ -487,27 +618,42 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           state: await buildStatePayload(db, options),
         },
         { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+        req,
       );
       return true;
     }
 
     if (pathname === '/api/state' && method === 'GET') {
       const reqRev = url.searchParams.get('rev') || '';
-      if (reqRev && typeof db.getRevision === 'function') {
-        const fastRev = await Promise.resolve()
-          .then(() => db.getRevision())
-          .catch(() => null);
-        if (fastRev && fastRev === reqRev) {
-          sendJson(res, 200, {
-            unchanged: true,
-            revision: fastRev,
-            ...(options.realtime ? { realtime: options.realtime } : {}),
-          });
-          return true;
+      const ifNoneMatch = req?.headers?.['if-none-match'] || '';
+      let knownRevision;
+      if ((reqRev || ifNoneMatch) && typeof db.getRevision === 'function') {
+        const fastRev = await resolveFastRevision(db);
+        if (fastRev) {
+          knownRevision = fastRev;
+          if (reqRev && fastRev === reqRev) {
+            sendJson(res, 200, {
+              unchanged: true,
+              revision: fastRev,
+              ...(options.realtime ? { realtime: options.realtime } : {}),
+            });
+            return true;
+          }
+          if (!reqRev && ifNoneMatch && etagMatches(ifNoneMatch, `"${fastRev}"`)) {
+            res.writeHead(304, {
+              ETag: `"${fastRev}"`,
+              'Cache-Control': 'no-cache',
+              Vary: 'Accept-Encoding, If-None-Match',
+              ...SECURITY_HEADERS,
+            });
+            res.end();
+            return true;
+          }
         }
       }
 
-      const state = await buildStatePayload(db, options);
+      const entry = await getOrBuildStateEntry(db, options, { knownRevision });
+      const state = entry.state;
       if (reqRev && reqRev === state.revision) {
         sendJson(res, 200, {
           unchanged: true,
@@ -517,13 +663,37 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
 
-      sendJson(res, 200, state);
+      if (!reqRev && ifNoneMatch && entry.etag && etagMatches(ifNoneMatch, entry.etag)) {
+        res.writeHead(304, {
+          ETag: entry.etag,
+          'Cache-Control': 'no-cache',
+          Vary: 'Accept-Encoding, If-None-Match',
+          ...SECURITY_HEADERS,
+        });
+        res.end();
+        return true;
+      }
+
+      sendSerializedJson(
+        res,
+        200,
+        entry.getJson(),
+        entry.etag
+          ? {
+              ETag: entry.etag,
+              'Cache-Control': 'no-cache',
+              Vary: 'Accept-Encoding, If-None-Match',
+            }
+          : {},
+        req,
+        entry.getGzip(),
+      );
       return true;
     }
 
     if (pathname === '/api/players' && method === 'GET') {
       const state = await buildStatePayload(db, options);
-      sendJson(res, 200, { players: state.players });
+      sendJson(res, 200, { players: state.players }, {}, req);
       return true;
     }
 
@@ -617,7 +787,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
     if (pathname === '/api/matches' && method === 'GET') {
       const state = await buildStatePayload(db, options);
-      sendJson(res, 200, { matches: state.matches });
+      sendJson(res, 200, { matches: state.matches }, {}, req);
       return true;
     }
 
@@ -717,7 +887,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
     if (pathname === '/api/doubles-matches' && method === 'GET') {
       const state = await buildStatePayload(db, options);
-      sendJson(res, 200, { doublesMatches: state.doublesMatches });
+      sendJson(res, 200, { doublesMatches: state.doublesMatches }, {}, req);
       return true;
     }
 
@@ -813,7 +983,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
     if (pathname === '/api/challenges' && method === 'GET') {
       const state = await buildStatePayload(db, options);
-      sendJson(res, 200, { challenges: state.challenges });
+      sendJson(res, 200, { challenges: state.challenges }, {}, req);
       return true;
     }
 
