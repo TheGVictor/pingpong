@@ -55,7 +55,7 @@ let lastSyncStatus = null;
 let activeMode = 'singles';
 let periodFilter = { period: 'global', offset: 0 };
 let playerSortMode = 'points';
-let challengesCollapsed = false;
+let challengesCollapsed = true;
 const homePhotoPreviewIndex = new Map();
 let doublesUiState = {
   doublesSubTab: 'teams',
