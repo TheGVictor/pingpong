@@ -261,3 +261,107 @@ export function openChallengeBetModal({
     });
   });
 }
+
+export function openIncomingChallengeModal({
+  modalRoot,
+  challenge,
+  onAccept,
+  onDecline,
+  onLater,
+  onClose,
+}) {
+  if (!challenge) return;
+
+  const challenger = {
+    name: challenge.challengerName,
+    color: challenge.challengerColor,
+    photoUrl: challenge.challengerPhotoUrl,
+  };
+  const challenged = {
+    name: challenge.challengedName,
+    color: challenge.challengedColor,
+    photoUrl: challenge.challengedPhotoUrl,
+  };
+
+  const { close } = createModalHost(
+    modalRoot,
+    '⚔️ Você foi desafiado!',
+    `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="challenge-duel" style="justify-content:center;padding:8px 0;">
+          ${renderAvatar(challenger, 'avatar-lg')}
+          <span class="challenge-names" style="text-align:center;">
+            <strong>${escapeHtml(getShortName(challenge.challengerName))}</strong>
+            <span class="challenge-vs">desafiou</span>
+            <strong>${escapeHtml(getShortName(challenge.challengedName))}</strong>
+          </span>
+          ${renderAvatar(challenged, 'avatar-lg')}
+        </div>
+
+        ${
+          challenge.message
+            ? `<div class="challenge-msg" style="text-align:center;">"${escapeHtml(challenge.message)}"</div>`
+            : ''
+        }
+
+        <div class="challenge-stakes-note">
+          <span>⚔️ Valendo pontos extras</span>
+          <span>Vitória <strong>+5 pts</strong> • Derrota <strong>-1 pt</strong></span>
+        </div>
+
+        <p style="margin:0;font-size:0.8rem;color:var(--text-muted);text-align:center;">
+          Aceite para confirmar o confronto ou recuse agora.
+        </p>
+
+        <div class="modal-actions" style="flex-wrap:wrap;">
+          <button type="button" id="incoming-accept-btn" class="btn btn-win">
+            ✅ Aceitar Desafio
+          </button>
+          <button type="button" id="incoming-decline-btn" class="btn btn-danger-outline">
+            ❌ Recusar
+          </button>
+        </div>
+
+        <button type="button" id="incoming-later-btn" class="btn btn-secondary" style="width:100%;">
+          ⏳ Responder depois
+        </button>
+      </div>
+    `,
+    { onClose, dismissible: false },
+  );
+
+  const acceptBtn = modalRoot.querySelector('#incoming-accept-btn');
+  const declineBtn = modalRoot.querySelector('#incoming-decline-btn');
+  const laterBtn = modalRoot.querySelector('#incoming-later-btn');
+
+  const setBusy = (busy) => {
+    acceptBtn.disabled = busy;
+    declineBtn.disabled = busy;
+    laterBtn.disabled = busy;
+  };
+
+  acceptBtn.addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      await onAccept?.(challenge.id);
+      close();
+    } catch {
+      setBusy(false);
+    }
+  });
+
+  declineBtn.addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      await onDecline?.(challenge.id);
+      close();
+    } catch {
+      setBusy(false);
+    }
+  });
+
+  laterBtn.addEventListener('click', () => {
+    onLater?.(challenge.id);
+    close();
+  });
+}

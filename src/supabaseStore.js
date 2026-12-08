@@ -1413,6 +1413,35 @@ export function createSupabaseStore({ url, key }) {
     }
   }
 
+  async function deleteChallenge(id) {
+    const all = await listChallenges();
+    const current = all.find((c) => c.id === Number(id));
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    const betsMap = await readSettingsJson('challenge_bets', {});
+    if (betsMap && typeof betsMap === 'object' && betsMap[String(current.id)]) {
+      const nextBets = { ...betsMap };
+      delete nextBets[String(current.id)];
+      await writeSettingsJson('challenge_bets', nextBets).catch(() => {});
+    }
+    try {
+      await restRequest(`/challenges?id=eq.${current.id}`, {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      });
+      await touchRevision();
+      return { deleted: current };
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const list = await readSettingsJson('challenges_store', []);
+      const arr = (Array.isArray(list) ? list : []).filter((c) => Number(c.id) !== current.id);
+      await writeSettingsJson('challenges_store', arr);
+      await touchRevision();
+      return { deleted: current };
+    }
+  }
+
   async function betOnChallenge(id, { winnerId, voter }) {
     const all = await listChallenges();
     const current = all.find((c) => c.id === Number(id));
@@ -1627,6 +1656,7 @@ export function createSupabaseStore({ url, key }) {
     acceptChallenge,
     declineChallenge,
     cancelChallenge,
+    deleteChallenge,
     betOnChallenge,
     importSnapshot,
     getUserByEmail,

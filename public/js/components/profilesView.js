@@ -1,4 +1,5 @@
-import { escapeHtml, formatDateTime, formatDiff, getShortName, renderAvatar } from '../format.js';
+import { isChallengeAdminEmail } from '../domain.js';
+import { escapeHtml, formatDateTime, formatDiff, getFirstName, getShortName, renderAvatar } from '../format.js';
 import { sortPlayersByMode } from '../periodFilter.js';
 
 export function renderProfilesView({
@@ -19,11 +20,13 @@ export function renderProfilesView({
   onDeclineChallenge,
   onBetChallenge,
   onCancelChallenge,
+  onDeleteChallenge,
   onOpenChallengeInfo,
 }) {
   const { players, standings, matches } = state;
   const openChallenges = (state.challenges || []).filter((c) => c.status === 'open');
   const linkedPlayerId = currentUser?.linkedPlayerId ? Number(currentUser.linkedPlayerId) : null;
+  const isChallengeAdmin = isChallengeAdminEmail(currentUser?.email);
   const standingById = new Map(standings.map((row) => [row.playerId, row]));
 
   const orderedPlayers = sortPlayersByMode(players, standingById, sortMode);
@@ -214,6 +217,19 @@ export function renderProfilesView({
                     ? '<span class="challenge-alert-pill">É com você!</span>'
                     : `<span class="challenge-status-pill is-pending">⏳ Aguardando ${escapeHtml(getShortName(c.challengedName))}</span>`;
 
+                const adminDeleteBtnHtml = isChallengeAdmin
+                  ? `
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger-outline"
+                        data-delete-challenge="${c.id}"
+                        title="Excluir desafio (admin)"
+                      >
+                        🗑️ Excluir
+                      </button>
+                    `
+                  : '';
+
                 const actionsHtml = !isAccepted
                   ? isChallenged
                     ? `
@@ -231,8 +247,23 @@ export function renderProfilesView({
                         >
                           ❌ Negar
                         </button>
+                        ${adminDeleteBtnHtml}
                       `
                     : `
+                        ${
+                          isChallengeAdmin
+                            ? `
+                                <button
+                                  type="button"
+                                  class="btn btn-sm btn-win"
+                                  data-accept-challenge="${c.id}"
+                                  title="Aceitar desafio em nome do jogador"
+                                >
+                                  ✅ Aceitar
+                                </button>
+                              `
+                            : ''
+                        }
                         <button
                           type="button"
                           class="btn btn-sm btn-secondary"
@@ -254,6 +285,7 @@ export function renderProfilesView({
                             `
                             : ''
                         }
+                        ${adminDeleteBtnHtml}
                       `
                   : `
                       <button
@@ -278,6 +310,7 @@ export function renderProfilesView({
                       >
                         Cancelar
                       </button>
+                      ${adminDeleteBtnHtml}
                     `;
 
                 return `
@@ -314,7 +347,13 @@ export function renderProfilesView({
                         : ''
                     }
                     <div class="challenge-card-footer">
-                      <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}${!isAccepted && !isChallenged ? ` • Só ${escapeHtml(getShortName(c.challengedName))} responde` : ''}</span>
+                      <span class="challenge-meta">${escapeHtml(formatDateTime(c.createdAt))}${
+                        isAccepted && c.respondedByName
+                          ? ` • Aceito por ${escapeHtml(getFirstName(c.respondedByName))}`
+                          : !isAccepted && !isChallenged
+                            ? ` • Só ${escapeHtml(getShortName(c.challengedName))} responde`
+                            : ''
+                      }</span>
                       <div class="challenge-actions">
                         ${actionsHtml}
                       </div>
@@ -400,6 +439,12 @@ export function renderProfilesView({
   container.querySelectorAll('[data-cancel-challenge]').forEach((btn) => {
     btn.addEventListener('click', () => {
       onCancelChallenge?.(Number(btn.dataset.cancelChallenge));
+    });
+  });
+
+  container.querySelectorAll('[data-delete-challenge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      onDeleteChallenge?.(Number(btn.dataset.deleteChallenge));
     });
   });
 

@@ -3,7 +3,11 @@ import {
   openAuthEntryModal,
   openMyProfileModal,
 } from './components/authModals.js';
-import { openChallengeBetModal, openChallengeModal } from './components/challengeModals.js';
+import {
+  openChallengeBetModal,
+  openChallengeModal,
+  openIncomingChallengeModal,
+} from './components/challengeModals.js';
 import {
   openConfirmDeleteDoublesMatchModal,
   openDoublesMatchModal,
@@ -57,6 +61,7 @@ let periodFilter = { period: 'global', offset: 0 };
 let playerSortMode = 'points';
 let challengesCollapsed = true;
 const homePhotoPreviewIndex = new Map();
+const snoozedChallengeIds = new Set();
 let doublesUiState = {
   doublesSubTab: 'teams',
   doublesSearch: '',
@@ -246,6 +251,7 @@ function renderApp({ jumpToFresh = false } = {}) {
     onDeclineChallenge: handleDeclineChallenge,
     onBetChallenge: (challenge) => handleOpenChallengeBetModal(challenge),
     onCancelChallenge: handleCancelChallenge,
+    onDeleteChallenge: handleDeleteChallenge,
     onOpenChallengeInfo: () => openScoringInfo('challenge'),
   });
   mountPeriodBar(true);
@@ -404,6 +410,7 @@ function handleRemoteState(nextState, { fromRemote } = {}) {
 
   if (fromRemote) {
     showToast(describeRemoteChange(prevState, nextState));
+    maybePromptIncomingChallenge();
   }
 }
 
@@ -567,6 +574,7 @@ async function handleAcceptChallenge(challengeId) {
     showToast('🔥 Desafio aceito! Vale +5 pts na vitória e -1 pt na derrota.');
   } catch (error) {
     showToast(error.message, true);
+    throw error;
   }
 }
 
@@ -577,6 +585,7 @@ async function handleDeclineChallenge(challengeId) {
     showToast('🙅 Desafio recusado — nenhum ponto alterado.');
   } catch (error) {
     showToast(error.message, true);
+    throw error;
   }
 }
 
@@ -588,6 +597,52 @@ async function handleCancelChallenge(challengeId) {
   } catch (error) {
     showToast(error.message, true);
   }
+}
+
+async function handleDeleteChallenge(challengeId) {
+  try {
+    const res = await api.deleteChallenge(challengeId);
+    applyNewState(res.state, { isLocalMutation: true });
+    showToast('🗑️ Desafio excluído.');
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+function maybePromptIncomingChallenge() {
+  if (!appState || !currentUser?.linkedPlayerId) return;
+  if (activeModal && !modalRoot.hidden) return;
+
+  const myPlayerId = Number(currentUser.linkedPlayerId);
+  const nextPending = (appState.challenges || []).find(
+    (c) =>
+      c.status === 'open' &&
+      c.acceptanceStatus !== 'accepted' &&
+      Number(c.challengedId) === myPlayerId &&
+      !snoozedChallengeIds.has(c.id),
+  );
+  if (!nextPending) return;
+
+  const marker = { type: 'incomingChallenge', challengeId: nextPending.id };
+  activeModal = marker;
+  openIncomingChallengeModal({
+    modalRoot,
+    challenge: nextPending,
+    onAccept: async (id) => {
+      await handleAcceptChallenge(id);
+    },
+    onDecline: async (id) => {
+      await handleDeclineChallenge(id);
+    },
+    onLater: (id) => {
+      snoozedChallengeIds.add(id);
+      showToast('Você pode responder depois pelo card de Desafios.');
+    },
+    onClose: () => {
+      clearModalStateIfCurrent(marker);
+      setTimeout(maybePromptIncomingChallenge, 80);
+    },
+  });
 }
 
 function handleOpenMatchModal(options = {}, returnToPlayerId = null, returnOpponentFilter = '') {
@@ -696,6 +751,7 @@ function handleOpenAuthEntry() {
         applyNewState(res.state, { isLocalMutation: false });
       }
       renderUserProfileButton();
+      maybePromptIncomingChallenge();
     },
     onToast: showToast,
   });
@@ -805,18 +861,7 @@ async function bootstrap() {
     if (!currentUser) {
       handleOpenAuthEntry();
     } else if (currentUser.linkedPlayerId) {
-      const pendingChallenges = (appState.challenges || []).filter(
-        (c) =>
-          c.status === 'open' &&
-          c.acceptanceStatus !== 'accepted' &&
-          c.challengedId === Number(currentUser.linkedPlayerId),
-      );
-      if (pendingChallenges.length > 0) {
-        const firstCh = pendingChallenges[0];
-        showToast(
-          `⚔️ Você foi desafiado por ${getShortName(firstCh.challengerName)}! Aceite ou negue (+5 / -1 pt).`,
-        );
-      }
+      maybePromptIncomingChallenge();
     }
 
     if (

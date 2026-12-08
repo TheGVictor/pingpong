@@ -723,6 +723,17 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return { challenge };
     },
 
+    async deleteChallenge(id) {
+      const doc = await ensureDoc();
+      const idx = doc.challenges.findIndex((c) => c.id === Number(id));
+      if (idx === -1) {
+        return { error: 'Desafio não encontrado.', status: 404 };
+      }
+      const [deleted] = doc.challenges.splice(idx, 1);
+      await save(doc);
+      return { deleted };
+    },
+
     async betOnChallenge(id, { winnerId, voter }) {
       const doc = await ensureDoc();
       const challenge = doc.challenges.find((c) => c.id === Number(id));

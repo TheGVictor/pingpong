@@ -341,3 +341,63 @@ test('API supports doubles matches CRUD and X1 challenges with auto-resolution o
     await ctx.close();
   }
 });
+
+test('challenge admins (harlenmendes@gmail.com / gabrielsancinetti@gmail.com) can accept on behalf of others and delete challenges', async () => {
+  const ctx = await startTestServer();
+  try {
+    const regularEnter = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Iuri Hidalgo', email: 'iuri@test.local' }),
+    });
+    const regularHeaders = { Authorization: `Bearer ${regularEnter.body.token}` };
+
+    const adminEnter = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Harlen Mendes', email: 'harlenmendes@gmail.com' }),
+    });
+    const adminHeaders = { Authorization: `Bearer ${adminEnter.body.token}` };
+
+    // Challenge between player 1 and player 3 (neither is Iuri, player 4)
+    const chRes = await apiFetch(ctx.baseUrl, '/api/challenges', {
+      method: 'POST',
+      headers: regularHeaders,
+      body: JSON.stringify({ challengerId: 1, challengedId: 3, message: 'Valendo!' }),
+    });
+    assert.equal(chRes.status, 201);
+    const chId = chRes.body.challenge.id;
+
+    // Regular user cannot accept for player 3 or delete challenge
+    const forbidAccept = await apiFetch(ctx.baseUrl, `/api/challenges/${chId}/accept`, {
+      method: 'POST',
+      headers: regularHeaders,
+      body: JSON.stringify({}),
+    });
+    assert.equal(forbidAccept.status, 403);
+
+    const forbidDelete = await apiFetch(ctx.baseUrl, `/api/challenges/${chId}`, {
+      method: 'DELETE',
+      headers: regularHeaders,
+    });
+    assert.equal(forbidDelete.status, 403);
+
+    // Admin can accept on behalf of player 4, recording who accepted
+    const adminAccept = await apiFetch(ctx.baseUrl, `/api/challenges/${chId}/accept`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({}),
+    });
+    assert.equal(adminAccept.status, 200);
+    assert.equal(adminAccept.body.challenge.acceptanceStatus, 'accepted');
+    assert.equal(adminAccept.body.challenge.respondedByName, 'Harlen Mendes');
+
+    // Admin can delete the challenge
+    const adminDelete = await apiFetch(ctx.baseUrl, `/api/challenges/${chId}`, {
+      method: 'DELETE',
+      headers: adminHeaders,
+    });
+    assert.equal(adminDelete.status, 200);
+    assert.equal(adminDelete.body.state.challenges.length, 0);
+  } finally {
+    await ctx.close();
+  }
+});

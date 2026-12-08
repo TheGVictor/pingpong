@@ -1027,6 +1027,21 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return { challenge: getChallengeById(current.id) };
   }
 
+  function deleteChallenge(id) {
+    const current = getChallengeById(id);
+    if (!current) {
+      return { error: 'Desafio não encontrado.', status: 404 };
+    }
+    db.prepare('DELETE FROM challenges WHERE id = ?').run(current.id);
+    const betsMap = getChallengeBetsMap();
+    if (betsMap[String(current.id)]) {
+      delete betsMap[String(current.id)];
+      setSetting('challenge_bets', JSON.stringify(betsMap));
+    }
+    bumpRevision();
+    return { deleted: current };
+  }
+
   function betOnChallenge(id, { winnerId, voter }) {
     const current = getChallengeById(id);
     if (!current) {
@@ -1259,6 +1274,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     acceptChallenge,
     declineChallenge,
     cancelChallenge,
+    deleteChallenge,
     betOnChallenge,
     importSnapshot,
     getUserByEmail,

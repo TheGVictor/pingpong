@@ -16,6 +16,7 @@ import {
 import {
   buildChampionshipSnapshot,
   computeHeadToHead,
+  isChallengeAdminEmail,
   normalizeName,
   sanitizePhotoUrl,
 } from './rules.js';
@@ -895,7 +896,10 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         sendJson(res, 404, { error: 'Desafio não encontrado.' });
         return true;
       }
-      if (Number(authUser.linkedPlayerId) !== Number(currentChallenge.challengedId)) {
+      const isChallengedPlayer =
+        Number(authUser.linkedPlayerId) === Number(currentChallenge.challengedId);
+      const isAdminAccept = action === 'accept' && isChallengeAdminEmail(authUser.email);
+      if (!isChallengedPlayer && !isAdminAccept) {
         const challenged = await db.getPlayerById(currentChallenge.challengedId);
         sendJson(res, 403, {
           error: challenged
@@ -945,6 +949,36 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'challenge:cancelled',
+      );
+      return true;
+    }
+
+    if (pathname.startsWith('/api/challenges/') && method === 'DELETE') {
+      const id = parsePositiveId(pathname.slice('/api/challenges/'.length));
+      if (!id) {
+        sendJson(res, 400, { error: 'ID de desafio inválido.' });
+        return true;
+      }
+      const authUser = await requireAuthenticatedUser(req, res, db);
+      if (!authUser) return true;
+      if (!isChallengeAdminEmail(authUser.email)) {
+        sendJson(res, 403, {
+          error: 'Somente administradores autorizados podem excluir desafios.',
+        });
+        return true;
+      }
+      const result = await db.deleteChallenge(id);
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      await sendMutationState(
+        res,
+        200,
+        { deleted: result.deleted },
+        db,
+        options,
+        'challenge:deleted',
       );
       return true;
     }

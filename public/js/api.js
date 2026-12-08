@@ -210,6 +210,11 @@ export const api = {
       ? browserStore.cancelChallenge(id)
       : requestJson(`/api/challenges/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }),
 
+  deleteChallenge: (id) =>
+    useBrowserFallback
+      ? browserStore.deleteChallenge(id)
+      : requestJson(`/api/challenges/${id}`, { method: 'DELETE' }),
+
   betOnChallenge: (id, winnerId) =>
     useBrowserFallback
       ? browserStore.betOnChallenge(id, winnerId)

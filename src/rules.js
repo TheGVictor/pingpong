@@ -38,6 +38,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const CHALLENGE_WIN_POINTS = 5;
 export const CHALLENGE_LOSS_POINTS = -1;
 
+export const CHALLENGE_ADMIN_EMAILS = Object.freeze([
+  'harlenmendes@gmail.com',
+  'gabrielsancinetti@gmail.com',
+]);
+
+export function isChallengeAdminEmail(email) {
+  return CHALLENGE_ADMIN_EMAILS.includes(String(email ?? '').trim().toLowerCase());
+}
+
 /**
  * Compute per-match scoring breakdown: every participant earns base play points,
  * deuce/overtime losers earn a tight-match bonus, and winners earn the win bonus.
