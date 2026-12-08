@@ -447,11 +447,13 @@ function interleaveByCategory(facts) {
 /**
  * Build dynamic humorous facts and broadcast headlines from championship data.
  */
-export function generateChampionshipFacts(state) {
+export function generateChampionshipFacts(state, periodBounds = null) {
   const settings = state?.settings || DEFAULT_SETTINGS;
   const players = Array.isArray(state?.players) ? state.players : [];
   const matches = Array.isArray(state?.matches) ? state.matches : [];
   const standings = Array.isArray(state?.standings) ? state.standings : [];
+  const isFiltered = Boolean(periodBounds && periodBounds.period !== 'global');
+  const periodLabel = periodBounds?.label || '';
 
   const activePlayers = players.filter((p) => p.active);
   const playersById = new Map(players.map((p) => [p.id, p]));
@@ -499,6 +501,21 @@ export function generateChampionshipFacts(state) {
   }
 
   if (matches.length === 0) {
+    if (isFiltered) {
+      return [
+        ...challengeFacts.map((item) => ({ ...item, priority: 125 })),
+        {
+          id: `period-empty-${periodBounds.period}-${periodBounds.offset}`,
+          category: periodBounds.period === 'day' ? 'SEM JOGOS NO DIA' : periodBounds.period === 'week' ? 'SEM JOGOS NA SEMANA' : 'SEM JOGOS NO MÊS',
+          emoji: '📅',
+          tone: 'news',
+          headline: periodLabel,
+          text: `Nenhuma partida de X1 registrada em ${periodLabel}.`,
+          focusPlayerId: null,
+          priority: 120,
+        },
+      ];
+    }
     const target = settings.pointsToWin || 7;
     const starterFacts = [
       ...challengeFacts.map((item) => ({ ...item, priority: 125 })),
@@ -892,7 +909,28 @@ export function generateChampionshipFacts(state) {
   }
 
   const totalPoints = resolvedList.reduce((acc, item) => acc + item.totalScore, 0);
-  if (matches.length >= 2) {
+  if (isFiltered) {
+    const periodTag =
+      periodBounds.period === 'day'
+        ? 'RESUMO DO DIA'
+        : periodBounds.period === 'week'
+          ? 'RESUMO DA SEMANA'
+          : 'RESUMO DO MÊS';
+    const topOfPeriod = withGames[0];
+    const topName = topOfPeriod ? friendlyNames.get(topOfPeriod.playerId) || topOfPeriod.name : '';
+    facts.push({
+      id: `period-summary-${periodBounds.period}-${periodBounds.offset}-${matches.length}`,
+      category: periodTag,
+      emoji: '📅',
+      tone: 'news',
+      headline: `${periodLabel} • ${matches.length} jogo${matches.length > 1 ? 's' : ''}`,
+      text: topOfPeriod
+        ? `Em ${periodLabel}: ${matches.length} partida(s), ${totalPoints} pontos e liderança de ${topName} (${topOfPeriod.championshipPoints} pts).`
+        : `Em ${periodLabel}: ${matches.length} partida(s) e ${totalPoints} pontos somados.`,
+      focusPlayerId: topOfPeriod?.playerId ?? null,
+      priority: 102,
+    });
+  } else if (matches.length >= 2) {
     facts.push({
       id: `summary-${matches.length}`,
       category: 'NÚMEROS DA MESA',
@@ -1063,12 +1101,14 @@ export function generateChampionshipFacts(state) {
 /**
  * Build dynamic humorous facts and broadcast headlines for Doubles mode.
  */
-export function generateDoublesFacts(state) {
+export function generateDoublesFacts(state, periodBounds = null) {
   const settings = state?.settings || DEFAULT_SETTINGS;
   const players = Array.isArray(state?.players) ? state.players : [];
   const doublesMatches = Array.isArray(state?.doublesMatches) ? state.doublesMatches : [];
   const doublesTeams = Array.isArray(state?.doublesTeams) ? state.doublesTeams : [];
   const doublesStandings = Array.isArray(state?.doublesStandings) ? state.doublesStandings : [];
+  const isFiltered = Boolean(periodBounds && periodBounds.period !== 'global');
+  const periodLabel = periodBounds?.label || '';
 
   const friendlyNames = buildFriendlyNamesMap(players);
   const teamNamesMap = state?.teamNames || {};
@@ -1081,6 +1121,20 @@ export function generateDoublesFacts(state) {
   };
 
   if (doublesMatches.length === 0) {
+    if (isFiltered) {
+      return [
+        {
+          id: `d-period-empty-${periodBounds.period}-${periodBounds.offset}`,
+          category: periodBounds.period === 'day' ? 'DUPLAS NO DIA' : periodBounds.period === 'week' ? 'DUPLAS NA SEMANA' : 'DUPLAS NO MÊS',
+          emoji: '📅',
+          tone: 'news',
+          headline: periodLabel,
+          text: `Nenhuma partida de duplas registrada em ${periodLabel}.`,
+          focusPlayerId: null,
+          priority: 120,
+        },
+      ];
+    }
     const starterDoubles = [
       {
         id: 'doubles-starter-ready',
@@ -1115,6 +1169,28 @@ export function generateDoublesFacts(state) {
   }
 
   const facts = [];
+  if (isFiltered) {
+    const dTag =
+      periodBounds.period === 'day'
+        ? 'DUPLAS NO DIA'
+        : periodBounds.period === 'week'
+          ? 'DUPLAS NA SEMANA'
+          : 'DUPLAS NO MÊS';
+    const dLeader = doublesStandings.find((s) => s.played > 0);
+    const dLeaderName = dLeader ? friendlyNames.get(dLeader.playerId) || dLeader.name : '';
+    facts.push({
+      id: `d-period-summary-${periodBounds.period}-${periodBounds.offset}-${doublesMatches.length}`,
+      category: dTag,
+      emoji: '📅',
+      tone: 'news',
+      headline: `${periodLabel} • ${doublesMatches.length} jogo${doublesMatches.length > 1 ? 's' : ''}`,
+      text: dLeader
+        ? `Em ${periodLabel}: ${doublesMatches.length} jogo(s) em dupla e ${dLeaderName} no topo (${dLeader.championshipPoints} pts).`
+        : `Em ${periodLabel}: ${doublesMatches.length} jogo(s) em dupla registrados.`,
+      focusPlayerId: dLeader?.playerId ?? null,
+      priority: 102,
+    });
+  }
   const sortedRecent = [...doublesMatches].sort(
     (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime() || b.id - a.id,
   );

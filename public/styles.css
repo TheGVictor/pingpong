@@ -3711,3 +3711,93 @@ body.modal-open {
   color: var(--text-secondary);
   line-height: 1.45;
 }
+
+/* Period Filter Pills & Stepper */
+.period-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.period-filter-bar[hidden] {
+  display: none;
+}
+
+.period-pills-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.period-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: all 0.14s ease;
+}
+
+.period-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.period-pill.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 61, 122, 0.22);
+}
+
+.period-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 5px;
+  box-shadow: var(--shadow-sm);
+}
+
+.period-step-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.period-step-btn:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.period-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.period-step-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--primary);
+  padding: 0 4px;
+  white-space: nowrap;
+}

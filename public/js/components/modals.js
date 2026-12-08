@@ -1515,6 +1515,7 @@ export function openScoringInfoModal({
 export function openStandingsModal({
   modalRoot,
   state,
+  periodLabel = '',
   initialMode = 'singles',
   onOpenPlayerHistory,
   onClose,
@@ -1611,7 +1612,8 @@ export function openStandingsModal({
     `;
   };
 
-  const { close } = createModalHost(modalRoot, 'Tabela do Campeonato', renderBody(), { onClose });
+  const title = periodLabel ? `Tabela • ${periodLabel}` : 'Tabela do Campeonato';
+  const { close } = createModalHost(modalRoot, title, renderBody(), { onClose });
 
   const wireEvents = () => {
     modalRoot.querySelectorAll('[data-standings-mode]').forEach((btn) => {

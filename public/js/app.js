@@ -26,14 +26,17 @@ import {
   openStandingsModal,
 } from './components/modals.js';
 import { openPhotoViewerModal } from './components/photoCropper.js';
+import { renderPeriodBar } from './components/periodBar.js';
 import { renderProfilesView } from './components/profilesView.js';
 import { generateChampionshipFacts, generateDoublesFacts } from './facts.js';
 import { escapeHtml, getShortName, renderAvatar } from './format.js';
+import { buildFilteredViewState } from './periodFilter.js';
 import { createRealtimeSync } from './realtimeSync.js';
 
 const mainContent = document.getElementById('main-content');
 const marqueeSlot = document.getElementById('live-marquee-slot');
 const flashcardsSlot = document.getElementById('flashcards-slot');
+const periodFilterSlot = document.getElementById('period-filter-slot');
 const modalRoot = document.getElementById('modal-root');
 const cropModalRoot = document.getElementById('crop-modal-root');
 const toastRoot = document.getElementById('toast-root');
@@ -51,6 +54,7 @@ let currentFacts = [];
 let activeModal = null;
 let lastSyncStatus = null;
 let activeMode = 'singles';
+let periodFilter = { period: 'global', offset: 0 };
 const homePhotoPreviewIndex = new Map();
 let doublesUiState = {
   doublesSubTab: 'teams',
@@ -124,12 +128,12 @@ function updateHeader() {
   }`;
 }
 
-function renderLiveFeeds({ jumpToFresh = false } = {}) {
-  if (!appState) return;
+function renderLiveFeeds({ jumpToFresh = false, viewState = appState, bounds = null } = {}) {
+  if (!viewState) return;
   currentFacts =
     activeMode === 'doubles'
-      ? generateDoublesFacts(appState)
-      : generateChampionshipFacts(appState);
+      ? generateDoublesFacts(viewState, bounds)
+      : generateChampionshipFacts(viewState, bounds);
 
   marqueeSlot.hidden = false;
   marqueeCtrl.render(currentFacts);
@@ -158,12 +162,34 @@ function renderApp({ jumpToFresh = false } = {}) {
   updateModeControls();
   if (!appState) return;
 
-  renderLiveFeeds({ jumpToFresh });
+  const { viewState, bounds } = buildFilteredViewState(appState, periodFilter);
+
+  renderLiveFeeds({ jumpToFresh, viewState, bounds });
+
+  renderPeriodBar({
+    container: periodFilterSlot,
+    bounds,
+    onSelectPeriod: (nextPeriod) => {
+      if (nextPeriod === periodFilter.period && nextPeriod !== 'global') {
+        periodFilter = { period: 'global', offset: 0 };
+      } else {
+        periodFilter = { period: nextPeriod, offset: 0 };
+      }
+      renderApp({ jumpToFresh: true });
+    },
+    onStepOffset: (delta) => {
+      if (periodFilter.period === 'global') return;
+      const nextOffset = Math.min(0, periodFilter.offset + delta);
+      if (nextOffset === periodFilter.offset) return;
+      periodFilter = { ...periodFilter, offset: nextOffset };
+      renderApp({ jumpToFresh: true });
+    },
+  });
 
   if (activeMode === 'doubles') {
     renderDoublesView({
       container: mainContent,
-      state: appState,
+      state: viewState,
       uiState: doublesUiState,
       onUiStateChange: (patch) => {
         doublesUiState = { ...doublesUiState, ...patch };
@@ -181,7 +207,7 @@ function renderApp({ jumpToFresh = false } = {}) {
 
   renderProfilesView({
     container: mainContent,
-    state: appState,
+    state: viewState,
     currentUser,
     photoPreviewIndexMap: homePhotoPreviewIndex,
     onStepPlayerPhoto: (playerId, delta) => {
@@ -418,11 +444,13 @@ function handleOpenAllFacts(facts = currentFacts) {
 
 function handleOpenStandings() {
   if (!appState) return;
+  const { viewState, bounds } = buildFilteredViewState(appState, periodFilter);
   const marker = { type: 'standings' };
   activeModal = marker;
   openStandingsModal({
     modalRoot,
-    state: appState,
+    state: viewState,
+    periodLabel: bounds.period !== 'global' ? bounds.label : '',
     initialMode: activeMode,
     onOpenPlayerHistory: handleOpenPlayerHistory,
     onClose: () => clearModalStateIfCurrent(marker),
