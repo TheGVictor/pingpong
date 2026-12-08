@@ -392,9 +392,17 @@ export function renderProfilesView({
   `;
 
   container.querySelector('#add-player-home-btn').addEventListener('click', onOpenNewPlayer);
-  container.querySelector('#toggle-challenges-btn')?.addEventListener('click', () => {
+  container.querySelector('#toggle-challenges-btn')?.addEventListener('click', (event) => {
+    event.stopPropagation();
     onToggleChallenges?.();
   });
+  const challengesBoardEl = container.querySelector('.challenges-board');
+  if (challengesBoardEl && challengesCollapsed) {
+    challengesBoardEl.addEventListener('click', (event) => {
+      if (event.target.closest('button')) return;
+      onToggleChallenges?.();
+    });
+  }
   container.querySelector('#challenge-home-btn')?.addEventListener('click', () => {
     onOpenChallengeModal?.();
   });
