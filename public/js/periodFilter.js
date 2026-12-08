@@ -210,3 +210,84 @@ export function buildFilteredViewState(appState, { period = 'global', offset = 0
 
   return { viewState, bounds };
 }
+
+export const PLAYER_SORT_OPTIONS = Object.freeze([
+  { id: 'points', label: '🏆 Pontuação' },
+  { id: 'winRate', label: '🎯 % Vitórias' },
+  { id: 'losses', label: '💀 Mais Derrotas' },
+  { id: 'pointsFor', label: '💥 Mais Pontos' },
+  { id: 'persistent', label: '🥊 Mais Insistente' },
+  { id: 'pointDiff', label: '🛡️ Melhor Saldo' },
+  { id: 'streak', label: '🚀 Embalado' },
+]);
+
+/**
+ * Sort players according to the selected ranking/fun mode, keeping active players first.
+ */
+export function sortPlayersByMode(players = [], standingById = new Map(), sortMode = 'points') {
+  const byName = (a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  const getStats = (p) => standingById.get(p.id) || p;
+
+  return [...players].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+
+    const sA = getStats(a);
+    const sB = getStats(b);
+    const playedA = sA.played ?? 0;
+    const playedB = sB.played ?? 0;
+
+    if (sortMode === 'winRate') {
+      if ((playedA > 0) !== (playedB > 0)) return playedA > 0 ? -1 : 1;
+      const diff = (sB.winRate ?? 0) - (sA.winRate ?? 0);
+      if (diff !== 0) return diff;
+      const wDiff = (sB.wins ?? 0) - (sA.wins ?? 0);
+      if (wDiff !== 0) return wDiff;
+      return playedB - playedA || byName(a, b);
+    }
+
+    if (sortMode === 'losses') {
+      const diff = (sB.losses ?? 0) - (sA.losses ?? 0);
+      if (diff !== 0) return diff;
+      return playedB - playedA || byName(a, b);
+    }
+
+    if (sortMode === 'pointsFor') {
+      const diff = (sB.pointsFor ?? 0) - (sA.pointsFor ?? 0);
+      if (diff !== 0) return diff;
+      return (sB.wins ?? 0) - (sA.wins ?? 0) || byName(a, b);
+    }
+
+    if (sortMode === 'persistent') {
+      const lA = sA.losses ?? 0;
+      const lB = sB.losses ?? 0;
+      const hasLossA = lA > 0 ? 1 : 0;
+      const hasLossB = lB > 0 ? 1 : 0;
+      if (hasLossA !== hasLossB) return hasLossB - hasLossA;
+      const scoreA = playedA + lA;
+      const scoreB = playedB + lB;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      if (lB !== lA) return lB - lA;
+      return playedB - playedA || byName(a, b);
+    }
+
+    if (sortMode === 'pointDiff') {
+      if ((playedA > 0) !== (playedB > 0)) return playedA > 0 ? -1 : 1;
+      const diff = (sB.pointDiff ?? 0) - (sA.pointDiff ?? 0);
+      if (diff !== 0) return diff;
+      return (sB.pointsFor ?? 0) - (sA.pointsFor ?? 0) || byName(a, b);
+    }
+
+    if (sortMode === 'streak') {
+      const stA = sA.streakType === 'V' ? sA.streak ?? 0 : 0;
+      const stB = sB.streakType === 'V' ? sB.streak ?? 0 : 0;
+      if (stB !== stA) return stB - stA;
+      return (sB.wins ?? 0) - (sA.wins ?? 0) || byName(a, b);
+    }
+
+    // Default: official championship points rank
+    if (sA.rank && sB.rank) return sA.rank - sB.rank;
+    if (sA.rank) return -1;
+    if (sB.rank) return 1;
+    return byName(a, b);
+  });
+}

@@ -3801,3 +3801,85 @@ body.modal-open {
   padding: 0 4px;
   white-space: nowrap;
 }
+
+/* Collapsible Challenges Header & Sort Pills */
+.challenges-collapse-trigger {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #9a3412;
+  cursor: pointer;
+  text-align: left;
+}
+
+.challenges-collapse-trigger:hover {
+  opacity: 0.85;
+}
+
+.challenge-chevron {
+  font-size: 0.92rem;
+  color: #c2410c;
+}
+
+.challenges-list[hidden] {
+  display: none;
+}
+
+.period-filter-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.period-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sort-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.sort-pills-row::-webkit-scrollbar {
+  display: none;
+}
+
+.sort-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sort-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sort-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #c2410c;
+  font-weight: 800;
+}

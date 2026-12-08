@@ -1,9 +1,13 @@
-import { escapeHtml, formatDateTime, getShortName, renderAvatar } from '../format.js';
+import { escapeHtml, formatDateTime, formatDiff, getShortName, renderAvatar } from '../format.js';
+import { sortPlayersByMode } from '../periodFilter.js';
 
 export function renderProfilesView({
   container,
   state,
   currentUser = null,
+  challengesCollapsed = false,
+  onToggleChallenges,
+  sortMode = 'points',
   photoPreviewIndexMap = null,
   onStepPlayerPhoto,
   onOpenPlayerHistory,
@@ -22,15 +26,7 @@ export function renderProfilesView({
   const linkedPlayerId = currentUser?.linkedPlayerId ? Number(currentUser.linkedPlayerId) : null;
   const standingById = new Map(standings.map((row) => [row.playerId, row]));
 
-  const orderedPlayers = [...players].sort((a, b) => {
-    if (a.active !== b.active) return a.active ? -1 : 1;
-    const sA = standingById.get(a.id);
-    const sB = standingById.get(b.id);
-    if (sA && sB) return sA.rank - sB.rank;
-    if (sA) return -1;
-    if (sB) return 1;
-    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
-  });
+  const orderedPlayers = sortPlayersByMode(players, standingById, sortMode);
 
   const hasMatches = matches.length > 0;
 
@@ -47,16 +43,43 @@ export function renderProfilesView({
       : `
         <div class="profiles-grid">
           ${orderedPlayers
-            .map((player) => {
+            .map((player, idx) => {
               const stats = standingById.get(player.id);
               const winRate = stats?.winRate ?? player.winRate ?? 0;
               const pts = stats?.championshipPoints ?? player.championshipPoints ?? 0;
               const played = stats?.played ?? player.played ?? 0;
               const wins = stats?.wins ?? player.wins ?? 0;
               const losses = stats?.losses ?? player.losses ?? 0;
-              const rank = stats?.rank ?? player.rank;
+              const pointsFor = stats?.pointsFor ?? player.pointsFor ?? 0;
+              const pointDiff = stats?.pointDiff ?? player.pointDiff ?? 0;
+              const streak = stats?.streak ?? 0;
+              const streakType = stats?.streakType ?? null;
+              const rank = sortMode === 'points' ? stats?.rank ?? player.rank : idx + 1;
               const rankClass =
                 hasMatches && rank && rank <= 3 && player.active ? `pos-${rank}` : '';
+
+              let rightTop = `${pts} pts`;
+              let rightSub = `${winRate}% vitórias`;
+              if (sortMode === 'winRate') {
+                rightTop = `${winRate}%`;
+                rightSub = `${wins}V - ${losses}D`;
+              } else if (sortMode === 'losses') {
+                rightTop = `${losses} D`;
+                rightSub = losses > 0 ? '💀 derrotas' : 'invicto';
+              } else if (sortMode === 'pointsFor') {
+                rightTop = `${pointsFor} pts`;
+                rightSub = '💥 pontos pró';
+              } else if (sortMode === 'persistent') {
+                rightTop = `${played} jogo${played === 1 ? '' : 's'}`;
+                rightSub = losses > 0 ? `🥊 ${losses}D e firme` : `${wins}V`;
+              } else if (sortMode === 'pointDiff') {
+                rightTop = formatDiff(pointDiff);
+                rightSub = '🛡️ saldo';
+              } else if (sortMode === 'streak') {
+                const winStreak = streakType === 'V' ? streak : 0;
+                rightTop = `${winStreak} seg.`;
+                rightSub = winStreak >= 2 ? '🚀 embalado' : `${wins}V`;
+              }
               const history = Array.isArray(player.photoHistory) ? player.photoHistory : [];
               const totalPhotos = history.length;
               const rawIdx = photoPreviewIndexMap?.get(player.id) ?? 0;
@@ -127,8 +150,8 @@ export function renderProfilesView({
                     </div>
 
                     <div class="profile-rate">
-                      <span class="profile-rate-pct tabular">${pts} pts</span>
-                      <span class="profile-rate-label tabular">${winRate}% vitórias</span>
+                      <span class="profile-rate-pct tabular">${escapeHtml(rightTop)}</span>
+                      <span class="profile-rate-label tabular">${escapeHtml(rightSub)}</span>
                     </div>
                   </button>
                 </div>
@@ -141,12 +164,19 @@ export function renderProfilesView({
   const challengesBannerHtml =
     openChallenges.length > 0
       ? `
-        <section class="challenges-board" aria-label="Desafios abertos no X1">
+        <section class="challenges-board ${challengesCollapsed ? 'is-collapsed' : ''}" aria-label="Desafios abertos no X1">
           <div class="challenges-board-header">
-            <div class="challenges-board-title">
+            <button
+              type="button"
+              id="toggle-challenges-btn"
+              class="challenges-collapse-trigger"
+              aria-expanded="${challengesCollapsed ? 'false' : 'true'}"
+              title="${challengesCollapsed ? 'Ampliar desafios' : 'Minimizar desafios'}"
+            >
               <span class="challenge-pulse-dot" aria-hidden="true"></span>
               <span>⚔️ Desafios Abertos (${openChallenges.length})</span>
-            </div>
+              <span class="challenge-chevron" aria-hidden="true">${challengesCollapsed ? '▸' : '▾'}</span>
+            </button>
             <div style="display:flex;align-items:center;gap:6px;">
               <button
                 type="button"
@@ -161,7 +191,7 @@ export function renderProfilesView({
               </button>
             </div>
           </div>
-          <div class="challenges-list">
+          <div class="challenges-list" ${challengesCollapsed ? 'hidden' : ''}>
             ${openChallenges
               .map((c) => {
                 const isAccepted = c.acceptanceStatus === 'accepted';
@@ -301,6 +331,8 @@ export function renderProfilesView({
   container.innerHTML = `
     ${challengesBannerHtml}
 
+    <section id="period-filter-slot" class="period-filter-bar" hidden></section>
+
     <div class="section-toolbar">
       <div>
         <h2 class="card-title">Jogadores (${players.length})</h2>
@@ -321,6 +353,9 @@ export function renderProfilesView({
   `;
 
   container.querySelector('#add-player-home-btn').addEventListener('click', onOpenNewPlayer);
+  container.querySelector('#toggle-challenges-btn')?.addEventListener('click', () => {
+    onToggleChallenges?.();
+  });
   container.querySelector('#challenge-home-btn')?.addEventListener('click', () => {
     onOpenChallengeModal?.();
   });

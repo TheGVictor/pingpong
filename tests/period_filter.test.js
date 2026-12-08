@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateChampionshipFacts, generateDoublesFacts } from '../public/js/facts.js';
-import { buildFilteredViewState, getPeriodBounds } from '../public/js/periodFilter.js';
+import {
+  buildFilteredViewState,
+  getPeriodBounds,
+  sortPlayersByMode,
+} from '../public/js/periodFilter.js';
 
 test('getPeriodBounds computes local day, week, month and global bounds with clamping', () => {
   const ref = new Date(2026, 11, 7, 15, 30, 0); // 07/12/2026 (Monday)
@@ -71,4 +75,25 @@ test('buildFilteredViewState filters X1 & doubles matches and recalculates stand
   assert.equal(emptyDay.matches.length, 0);
   const emptyFacts = generateChampionshipFacts(emptyDay, emptyBounds);
   assert.equal(emptyFacts[0].category, 'SEM JOGOS NO DIA');
+});
+
+test('sortPlayersByMode orders players by winRate, losses, pointsFor, persistent, pointDiff, and streak', () => {
+  const players = [
+    { id: 1, name: 'Ana', active: true },
+    { id: 2, name: 'Bia', active: true },
+    { id: 3, name: 'Caio', active: true },
+  ];
+  const standings = new Map([
+    [1, { playerId: 1, rank: 1, played: 4, wins: 4, losses: 0, winRate: 100, pointsFor: 28, pointDiff: 18, streak: 4, streakType: 'V' }],
+    [2, { playerId: 2, rank: 2, played: 10, wins: 2, losses: 8, winRate: 20, pointsFor: 45, pointDiff: -12, streak: 2, streakType: 'D' }],
+    [3, { playerId: 3, rank: 3, played: 5, wins: 2, losses: 3, winRate: 40, pointsFor: 25, pointDiff: -6, streak: 1, streakType: 'V' }],
+  ]);
+
+  assert.equal(sortPlayersByMode(players, standings, 'points')[0].id, 1);
+  assert.equal(sortPlayersByMode(players, standings, 'winRate')[0].id, 1);
+  assert.equal(sortPlayersByMode(players, standings, 'losses')[0].id, 2);
+  assert.equal(sortPlayersByMode(players, standings, 'pointsFor')[0].id, 2);
+  assert.equal(sortPlayersByMode(players, standings, 'persistent')[0].id, 2);
+  assert.equal(sortPlayersByMode(players, standings, 'pointDiff')[0].id, 1);
+  assert.equal(sortPlayersByMode(players, standings, 'streak')[0].id, 1);
 });

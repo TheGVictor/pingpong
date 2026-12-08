@@ -30,13 +30,12 @@ import { renderPeriodBar } from './components/periodBar.js';
 import { renderProfilesView } from './components/profilesView.js';
 import { generateChampionshipFacts, generateDoublesFacts } from './facts.js';
 import { escapeHtml, getShortName, renderAvatar } from './format.js';
-import { buildFilteredViewState } from './periodFilter.js';
+import { buildFilteredViewState, PLAYER_SORT_OPTIONS } from './periodFilter.js';
 import { createRealtimeSync } from './realtimeSync.js';
 
 const mainContent = document.getElementById('main-content');
 const marqueeSlot = document.getElementById('live-marquee-slot');
 const flashcardsSlot = document.getElementById('flashcards-slot');
-const periodFilterSlot = document.getElementById('period-filter-slot');
 const modalRoot = document.getElementById('modal-root');
 const cropModalRoot = document.getElementById('crop-modal-root');
 const toastRoot = document.getElementById('toast-root');
@@ -55,6 +54,8 @@ let activeModal = null;
 let lastSyncStatus = null;
 let activeMode = 'singles';
 let periodFilter = { period: 'global', offset: 0 };
+let playerSortMode = 'points';
+let challengesCollapsed = false;
 const homePhotoPreviewIndex = new Map();
 let doublesUiState = {
   doublesSubTab: 'teams',
@@ -166,25 +167,35 @@ function renderApp({ jumpToFresh = false } = {}) {
 
   renderLiveFeeds({ jumpToFresh, viewState, bounds });
 
-  renderPeriodBar({
-    container: periodFilterSlot,
-    bounds,
-    onSelectPeriod: (nextPeriod) => {
-      if (nextPeriod === periodFilter.period && nextPeriod !== 'global') {
-        periodFilter = { period: 'global', offset: 0 };
-      } else {
-        periodFilter = { period: nextPeriod, offset: 0 };
-      }
-      renderApp({ jumpToFresh: true });
-    },
-    onStepOffset: (delta) => {
-      if (periodFilter.period === 'global') return;
-      const nextOffset = Math.min(0, periodFilter.offset + delta);
-      if (nextOffset === periodFilter.offset) return;
-      periodFilter = { ...periodFilter, offset: nextOffset };
-      renderApp({ jumpToFresh: true });
-    },
-  });
+  const mountPeriodBar = (includeSortOptions = false) => {
+    const slot = mainContent.querySelector('#period-filter-slot');
+    if (!slot) return;
+    renderPeriodBar({
+      container: slot,
+      bounds,
+      sortOptions: includeSortOptions ? PLAYER_SORT_OPTIONS : null,
+      sortMode: playerSortMode,
+      onSelectSort: (nextSort) => {
+        playerSortMode = nextSort;
+        renderApp();
+      },
+      onSelectPeriod: (nextPeriod) => {
+        if (nextPeriod === periodFilter.period && nextPeriod !== 'global') {
+          periodFilter = { period: 'global', offset: 0 };
+        } else {
+          periodFilter = { period: nextPeriod, offset: 0 };
+        }
+        renderApp({ jumpToFresh: true });
+      },
+      onStepOffset: (delta) => {
+        if (periodFilter.period === 'global') return;
+        const nextOffset = Math.min(0, periodFilter.offset + delta);
+        if (nextOffset === periodFilter.offset) return;
+        periodFilter = { ...periodFilter, offset: nextOffset };
+        renderApp({ jumpToFresh: true });
+      },
+    });
+  };
 
   if (activeMode === 'doubles') {
     renderDoublesView({
@@ -202,6 +213,7 @@ function renderApp({ jumpToFresh = false } = {}) {
       onDeleteDoublesMatch: (match, returnTeamKey = null) =>
         handleDeleteDoublesMatch(match, returnTeamKey),
     });
+    mountPeriodBar(false);
     return;
   }
 
@@ -209,6 +221,12 @@ function renderApp({ jumpToFresh = false } = {}) {
     container: mainContent,
     state: viewState,
     currentUser,
+    challengesCollapsed,
+    onToggleChallenges: () => {
+      challengesCollapsed = !challengesCollapsed;
+      renderApp();
+    },
+    sortMode: playerSortMode,
     photoPreviewIndexMap: homePhotoPreviewIndex,
     onStepPlayerPhoto: (playerId, delta) => {
       const player = appState?.players?.find((p) => p.id === playerId);
@@ -230,6 +248,7 @@ function renderApp({ jumpToFresh = false } = {}) {
     onCancelChallenge: handleCancelChallenge,
     onOpenChallengeInfo: () => openScoringInfo('challenge'),
   });
+  mountPeriodBar(true);
 }
 
 function handleExpandPlayerPhoto(playerId) {

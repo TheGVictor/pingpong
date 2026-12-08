@@ -333,6 +333,8 @@ export function renderDoublesView({
   };
 
   container.innerHTML = `
+    <section id="period-filter-slot" class="period-filter-bar" hidden></section>
+
     <div class="section-toolbar">
       <div>
         <h2 class="card-title">Modo Dupla (${matches.length} jogo${matches.length === 1 ? '' : 's'})</h2>
