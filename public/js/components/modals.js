@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import {
   computeHeadToHeadComparison,
+  getLatestSoloWinnerId,
   getMatchPointBreakdown,
   getMatchScoreAward,
 } from '../domain.js';
@@ -47,17 +48,23 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     return;
   }
 
-  let player1Id = match ? match.player1Id : presetP1 || selectablePlayers[0].id;
+  const keptWinnerId =
+    !match && !presetP1 && !presetP2
+      ? getLatestSoloWinnerId(state.matches, selectablePlayers)
+      : null;
+
+  let player1Id = match ? match.player1Id : presetP1 || keptWinnerId || selectablePlayers[0].id;
   const hasValidPresetP2 =
     presetP2 && presetP2 !== player1Id && selectablePlayers.some((p) => p.id === presetP2);
-  let player2Id =
-    match
-      ? match.player2Id
-      : hasValidPresetP2
-        ? presetP2
+  let player2Id = match
+    ? match.player2Id
+    : hasValidPresetP2
+      ? presetP2
+      : keptWinnerId
+        ? null
         : selectablePlayers.find((p) => p.id !== player1Id)?.id || selectablePlayers[1].id;
 
-  let activeSlot = 1;
+  let activeSlot = keptWinnerId ? 2 : 1;
   let score1Raw = match ? String(match.score1) : '';
   let score2Raw = match ? String(match.score2) : '';
   let currentSettings = { ...state.settings };
@@ -72,7 +79,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
           <button type="button" id="slot-btn-1" class="duel-slot is-picking">
             <span id="slot-avatar-1"></span>
             <span class="duel-slot-meta">
-              <span class="duel-slot-label">Jogador 1</span>
+              <span class="duel-slot-label" id="slot-label-1">Jogador 1</span>
               <span class="duel-slot-name" id="slot-name-1"></span>
             </span>
           </button>
@@ -171,6 +178,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   const slotBtn2 = modalRoot.querySelector('#slot-btn-2');
   const slotAvatar1 = modalRoot.querySelector('#slot-avatar-1');
   const slotAvatar2 = modalRoot.querySelector('#slot-avatar-2');
+  const slotLabel1 = modalRoot.querySelector('#slot-label-1');
   const slotName1 = modalRoot.querySelector('#slot-name-1');
   const slotName2 = modalRoot.querySelector('#slot-name-2');
   const pickerArea = modalRoot.querySelector('#player-picker-area');
@@ -182,7 +190,8 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   const statusBanner = modalRoot.querySelector('#match-status-banner');
   const saveBtn = modalRoot.querySelector('#save-match-btn');
 
-  const getPlayer = (id) => selectablePlayers.find((p) => p.id === Number(id)) || selectablePlayers[0];
+  const getPlayer = (id) =>
+    id ? selectablePlayers.find((p) => p.id === Number(id)) || null : null;
 
   const parseScore = (raw) => {
     const trimmed = String(raw ?? '').trim();
@@ -220,15 +229,16 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
           } else {
             if (pickedId === player1Id) player1Id = player2Id;
             player2Id = pickedId;
-            activeSlot = 1;
+            activeSlot = player1Id ? 2 : 1;
           }
           syncAll();
         });
       });
     } else {
-      const optionsHtml = selectablePlayers
-        .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
-        .join('');
+      const optionsHtml = [
+        '<option value="" disabled>Escolher...</option>',
+        ...selectablePlayers.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`),
+      ].join('');
       pickerArea.innerHTML = `
         <div class="filter-row">
           <select id="fallback-p1" class="select">${optionsHtml}</select>
@@ -237,14 +247,14 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       `;
       const sel1 = pickerArea.querySelector('#fallback-p1');
       const sel2 = pickerArea.querySelector('#fallback-p2');
-      sel1.value = String(player1Id);
-      sel2.value = String(player2Id);
+      sel1.value = player1Id ? String(player1Id) : '';
+      sel2.value = player2Id ? String(player2Id) : '';
       sel1.addEventListener('change', () => {
-        player1Id = Number(sel1.value);
+        player1Id = sel1.value ? Number(sel1.value) : null;
         syncAll();
       });
       sel2.addEventListener('change', () => {
-        player2Id = Number(sel2.value);
+        player2Id = sel2.value ? Number(sel2.value) : null;
         syncAll();
       });
     }
@@ -252,6 +262,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
   const isActiveChallengePair = () => {
     if (match) return Boolean(match.isChallenge);
+    if (!player1Id || !player2Id) return false;
     return (state.challenges || []).some(
       (c) =>
         c.status === 'open' &&
@@ -266,6 +277,18 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     const p2 = getPlayer(player2Id);
     const s1 = parseScore(score1Raw);
     const s2 = parseScore(score2Raw);
+
+    if (!p1 || !p2) {
+      statusBanner.className = 'rule-status-banner is-warn';
+      statusBanner.textContent =
+        keptWinnerId && p1 && !p2
+          ? `🏆 ${getShortName(p1.name)} mantido! Escolha quem enfrenta no Jogador 2 e digite o placar.`
+          : 'Selecione os dois jogadores e digite o placar da partida.';
+      saveBtn.disabled = true;
+      saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
+      return;
+    }
+
     const isChallenge = isActiveChallengePair();
 
     if (s1 === null || s2 === null) {
@@ -350,12 +373,22 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
 
     slotBtn1.classList.toggle('is-picking', activeSlot === 1);
     slotBtn2.classList.toggle('is-picking', activeSlot === 2);
-    slotAvatar1.innerHTML = renderAvatar(p1, 'avatar-sm');
-    slotAvatar2.innerHTML = renderAvatar(p2, 'avatar-sm');
-    slotName1.textContent = getShortName(p1.name);
-    slotName2.textContent = getShortName(p2.name);
-    scoreLabel1.textContent = getShortName(p1.name);
-    scoreLabel2.textContent = getShortName(p2.name);
+    slotBtn1.classList.toggle('is-empty', !p1);
+    slotBtn2.classList.toggle('is-empty', !p2);
+    if (slotLabel1) {
+      slotLabel1.textContent =
+        keptWinnerId && player1Id === keptWinnerId ? 'Jogador 1 • 🏆 Vencedor' : 'Jogador 1';
+    }
+    slotAvatar1.innerHTML = p1
+      ? renderAvatar(p1, 'avatar-sm')
+      : '<span class="avatar avatar-sm avatar-placeholder">?</span>';
+    slotAvatar2.innerHTML = p2
+      ? renderAvatar(p2, 'avatar-sm')
+      : '<span class="avatar avatar-sm avatar-placeholder">?</span>';
+    slotName1.textContent = p1 ? getShortName(p1.name) : 'Escolher...';
+    slotName2.textContent = p2 ? getShortName(p2.name) : 'Escolher...';
+    scoreLabel1.textContent = p1 ? getShortName(p1.name) : 'Jogador 1';
+    scoreLabel2.textContent = p2 ? getShortName(p2.name) : 'Jogador 2';
     const { winPoints, lossPoints, overtimeLossPoints } = getMatchPointBreakdown(currentSettings);
     const deuceAt = Number(currentSettings.pointsToWin || 7) - 1;
     const ptsLabel =
@@ -412,7 +445,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     event.preventDefault();
     const s1 = parseScore(score1Raw);
     const s2 = parseScore(score2Raw);
-    if (s1 === null || s2 === null) return;
+    if (!player1Id || !player2Id || s1 === null || s2 === null) return;
 
     const playedAtInput = modalRoot.querySelector('#match-played-at').value;
     const payload = {

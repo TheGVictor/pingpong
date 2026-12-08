@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import {
   computeDoublesTeamRivalries,
   DEFAULT_SETTINGS,
+  getLatestDoublesWinnerIds,
   getMatchPointBreakdown,
   getMatchScoreAward,
   getTeamKey,
@@ -83,6 +84,11 @@ export function openDoublesMatchModal({
     return fallback.id;
   };
 
+  const keptWinningDuo =
+    !match && !team1 && !team2
+      ? getLatestDoublesWinnerIds(state.doublesMatches, selectablePlayers)
+      : null;
+
   let slots;
   if (match) {
     slots = [
@@ -91,6 +97,8 @@ export function openDoublesMatchModal({
       match.team2Player1Id,
       match.team2Player2Id,
     ];
+  } else if (keptWinningDuo) {
+    slots = [keptWinningDuo[0], keptWinningDuo[1], null, null];
   } else {
     const takenIds = new Set();
     slots = [
@@ -101,7 +109,7 @@ export function openDoublesMatchModal({
     ];
   }
 
-  let activeSlotIdx = 0;
+  let activeSlotIdx = keptWinningDuo ? 2 : 0;
   let score1Raw = match ? String(match.score1) : '';
   let score2Raw = match ? String(match.score2) : '';
   let currentSettings = { ...(state.settings || DEFAULT_SETTINGS) };
@@ -109,8 +117,10 @@ export function openDoublesMatchModal({
   const teamNamesMap = state.teamNames || {};
   let team1NameEdited = false;
   let team2NameEdited = false;
-  let team1NameVal = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
-  let team2NameVal = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
+  let team1NameVal =
+    slots[0] && slots[1] ? teamNamesMap[getTeamKey(slots[0], slots[1])] || '' : '';
+  let team2NameVal =
+    slots[2] && slots[3] ? teamNamesMap[getTeamKey(slots[2], slots[3])] || '' : '';
 
   const { close } = createModalHost(
     modalRoot,
@@ -242,9 +252,10 @@ export function openDoublesMatchModal({
   const saveBtn = modalRoot.querySelector('#save-doubles-btn');
   const teamNameInput1 = modalRoot.querySelector('#dteam-name-1');
   const teamNameInput2 = modalRoot.querySelector('#dteam-name-2');
+  const teamBoxTitle1 = modalRoot.querySelector('.doubles-team-box.is-t1 .doubles-team-box-title');
 
   const getPlayer = (id) =>
-    selectablePlayers.find((p) => p.id === Number(id)) || selectablePlayers[0];
+    id ? selectablePlayers.find((p) => p.id === Number(id)) || null : null;
 
   const parseScore = (raw) => {
     const trimmed = String(raw ?? '').trim();
@@ -283,14 +294,22 @@ export function openDoublesMatchModal({
             slots[existingIdx] = slots[activeSlotIdx];
           }
           slots[activeSlotIdx] = pickedId;
-          activeSlotIdx = (activeSlotIdx + 1) % 4;
+          const nextEmptyAfter = slots.findIndex((id, idx) => idx > activeSlotIdx && !id);
+          const anyEmpty = slots.findIndex((id) => !id);
+          activeSlotIdx =
+            nextEmptyAfter !== -1
+              ? nextEmptyAfter
+              : anyEmpty !== -1
+                ? anyEmpty
+                : (activeSlotIdx + 1) % 4;
           syncAll();
         });
       });
     } else {
-      const optionsHtml = selectablePlayers
-        .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
-        .join('');
+      const optionsHtml = [
+        '<option value="" disabled>Escolher...</option>',
+        ...selectablePlayers.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`),
+      ].join('');
       pickerArea.innerHTML = `
         <div class="filter-row">
           <select id="dfallback-0" class="select">${optionsHtml}</select>
@@ -301,9 +320,9 @@ export function openDoublesMatchModal({
       `;
       for (let i = 0; i < 4; i += 1) {
         const sel = pickerArea.querySelector(`#dfallback-${i}`);
-        sel.value = String(slots[i]);
+        sel.value = slots[i] ? String(slots[i]) : '';
         sel.addEventListener('change', () => {
-          slots[i] = Number(sel.value);
+          slots[i] = sel.value ? Number(sel.value) : null;
           syncAll();
         });
       }
@@ -317,6 +336,17 @@ export function openDoublesMatchModal({
     const p4 = getPlayer(slots[3]);
     const s1 = parseScore(score1Raw);
     const s2 = parseScore(score2Raw);
+
+    if (!p1 || !p2 || !p3 || !p4) {
+      statusBanner.className = 'rule-status-banner is-warn';
+      statusBanner.textContent =
+        keptWinningDuo && p1 && p2
+          ? `🏆 ${teamNameVal1OrDefault()} mantida! Selecione os 2 adversários na Dupla B e digite o placar.`
+          : 'Selecione os 4 jogadores (2 em cada dupla) e digite o placar.';
+      saveBtn.disabled = true;
+      saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
+      return;
+    }
 
     if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
@@ -399,6 +429,7 @@ export function openDoublesMatchModal({
     if (custom) return custom;
     const p1 = getPlayer(slots[0]);
     const p2 = getPlayer(slots[1]);
+    if (!p1 || !p2) return 'Dupla A';
     return `${getFirstName(p1.name)} & ${getFirstName(p2.name)}`;
   };
 
@@ -407,6 +438,7 @@ export function openDoublesMatchModal({
     if (custom) return custom;
     const p3 = getPlayer(slots[2]);
     const p4 = getPlayer(slots[3]);
+    if (!p3 || !p4) return 'Dupla B';
     return `${getFirstName(p3.name)} & ${getFirstName(p4.name)}`;
   };
 
@@ -415,16 +447,29 @@ export function openDoublesMatchModal({
       const idx = Number(btn.dataset.dslot);
       btn.classList.toggle('is-picking', idx === activeSlotIdx);
       const p = getPlayer(slots[idx]);
-      modalRoot.querySelector(`#dslot-avatar-${idx}`).innerHTML = renderAvatar(p, 'avatar-sm');
-      modalRoot.querySelector(`#dslot-name-${idx}`).textContent = getShortName(p.name);
+      btn.classList.toggle('is-empty', !p);
+      modalRoot.querySelector(`#dslot-avatar-${idx}`).innerHTML = p
+        ? renderAvatar(p, 'avatar-sm')
+        : '<span class="avatar avatar-sm avatar-placeholder">?</span>';
+      modalRoot.querySelector(`#dslot-name-${idx}`).textContent = p
+        ? getShortName(p.name)
+        : 'Escolher...';
     });
 
+    if (teamBoxTitle1) {
+      const hasKeptDuo =
+        keptWinningDuo && slots[0] === keptWinningDuo[0] && slots[1] === keptWinningDuo[1];
+      teamBoxTitle1.textContent = hasKeptDuo ? 'Dupla A • 🏆 Vencedora' : 'Dupla A';
+    }
+
     if (!team1NameEdited && teamNameInput1) {
-      team1NameVal = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
+      team1NameVal =
+        slots[0] && slots[1] ? teamNamesMap[getTeamKey(slots[0], slots[1])] || '' : '';
       teamNameInput1.value = team1NameVal;
     }
     if (!team2NameEdited && teamNameInput2) {
-      team2NameVal = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
+      team2NameVal =
+        slots[2] && slots[3] ? teamNamesMap[getTeamKey(slots[2], slots[3])] || '' : '';
       teamNameInput2.value = team2NameVal;
     }
 
@@ -499,12 +544,14 @@ export function openDoublesMatchModal({
     event.preventDefault();
     const s1 = parseScore(score1Raw);
     const s2 = parseScore(score2Raw);
-    if (s1 === null || s2 === null) return;
+    if (slots.some((id) => !id) || s1 === null || s2 === null) return;
 
     const rawT1Name = teamNameInput1 ? teamNameInput1.value.trim() : '';
     const rawT2Name = teamNameInput2 ? teamNameInput2.value.trim() : '';
-    const existingT1Name = teamNamesMap[getTeamKey(slots[0], slots[1])] || '';
-    const existingT2Name = teamNamesMap[getTeamKey(slots[2], slots[3])] || '';
+    const existingT1Name =
+      slots[0] && slots[1] ? teamNamesMap[getTeamKey(slots[0], slots[1])] || '' : '';
+    const existingT2Name =
+      slots[2] && slots[3] ? teamNamesMap[getTeamKey(slots[2], slots[3])] || '' : '';
 
     const payload = {
       team1Player1Id: slots[0],

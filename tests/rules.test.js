@@ -10,6 +10,8 @@ import {
   computeHeadToHead,
   computeHeadToHeadComparison,
   computeStandings,
+  getLatestDoublesWinnerIds,
+  getLatestSoloWinnerId,
   getMatchScoreAward,
   sanitizePhotoUrl,
   validateMatchInput,
@@ -19,6 +21,8 @@ import {
   buildChampionshipSnapshot as clientBuildChampionshipSnapshot,
   computeHeadToHeadComparison as clientComputeHeadToHeadComparison,
   computeStandings as clientComputeStandings,
+  getLatestDoublesWinnerIds as clientGetLatestDoublesWinnerIds,
+  getLatestSoloWinnerId as clientGetLatestSoloWinnerId,
 } from '../public/js/domain.js';
 import { evaluateMatchPreview } from '../public/js/format.js';
 
@@ -741,6 +745,167 @@ test('info modal tabs, challenge cards, and profile modal UI render and switch w
     });
     assert.doesNotMatch(homeChallenger.innerHTML, /data-accept-challenge="9"/);
     assert.match(homeChallenger.innerHTML, /Aguardando resposta/);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
+
+test('latest match winner stays pre-filled in new solo and doubles modals after saving', async () => {
+  const players = [
+    { id: 1, name: 'Aneska Karina', color: '#c2185b', active: true },
+    { id: 2, name: 'Gabriel Sancinetti', color: '#0f4c81', active: true },
+    { id: 3, name: 'Harlen Mendes', color: '#e65100', active: true },
+    { id: 4, name: 'Leonardo Magalhães', color: '#00796b', active: true },
+    { id: 5, name: 'Bruno Grun', color: '#2e7d32', active: false },
+  ];
+
+  // Empty history -> null
+  assert.equal(getLatestSoloWinnerId([], players), null);
+  assert.equal(getLatestDoublesWinnerIds([], players), null);
+
+  const soloMatches = [
+    {
+      id: 1,
+      player1Id: 1,
+      player2Id: 2,
+      score1: 7,
+      score2: 2,
+      playedAt: '2026-12-08T14:00:00Z',
+      createdAt: '2026-12-08T14:00:00Z',
+    },
+    {
+      id: 2,
+      player1Id: 2,
+      player2Id: 3,
+      score1: 4,
+      score2: 7,
+      playedAt: '2026-12-08T13:00:00Z',
+      createdAt: '2026-12-08T15:00:00Z', // Saved most recently -> player 3 (Harlen) won
+    },
+  ];
+  const doublesMatches = [
+    {
+      id: 10,
+      team1Player1Id: 1,
+      team1Player2Id: 2,
+      team2Player1Id: 3,
+      team2Player2Id: 4,
+      score1: 3,
+      score2: 7,
+      playedAt: '2026-12-08T15:10:00Z',
+      createdAt: '2026-12-08T15:10:00Z',
+    },
+  ];
+
+  assert.equal(getLatestSoloWinnerId(soloMatches, players), 3);
+  assert.equal(clientGetLatestSoloWinnerId(soloMatches, players), 3);
+  assert.deepEqual(getLatestDoublesWinnerIds(doublesMatches, players), [3, 4]);
+  assert.deepEqual(clientGetLatestDoublesWinnerIds(doublesMatches, players), [3, 4]);
+
+  // Inactive winner is skipped cleanly
+  assert.equal(
+    getLatestSoloWinnerId(
+      [{ id: 9, player1Id: 5, player2Id: 1, score1: 7, score2: 1, createdAt: '2026-12-08T16:00:00Z' }],
+      players,
+    ),
+    null,
+  );
+
+  // Verify Solo & Doubles modals pre-fill Slot 1 / Dupla A with the latest winner and leave opponent slots empty
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.window = { scrollY: 0, scrollTo: () => {} };
+  globalThis.document = {
+    body: { classList: { contains: () => false, add: () => {}, remove: () => {} }, style: {} },
+    documentElement: { classList: { add: () => {}, remove: () => {} } },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  const makeTrackedModalRoot = () => {
+    const nodes = new Map();
+    const getNode = (sel) => {
+      if (!nodes.has(sel)) {
+        const classes = new Set();
+        nodes.set(sel, {
+          textContent: '',
+          innerHTML: '',
+          value: '',
+          disabled: false,
+          hidden: false,
+          style: {},
+          className: '',
+          dataset: {},
+          classList: {
+            toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+            contains: (c) => classes.has(c),
+            add: (c) => classes.add(c),
+            remove: (c) => classes.delete(c),
+          },
+          _classes: classes,
+          addEventListener: () => {},
+          querySelectorAll: () => [],
+          querySelector: (s) => getNode(s),
+        });
+      }
+      return nodes.get(sel);
+    };
+    const root = {
+      id: 'modal-root',
+      innerHTML: '',
+      hidden: true,
+      style: {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: (sel) => getNode(sel),
+      querySelectorAll: (sel) => {
+        if (sel === '[data-dslot]') {
+          return [0, 1, 2, 3].map((idx) => {
+            const btn = getNode(`[data-dslot="${idx}"]`);
+            btn.dataset = { dslot: String(idx) };
+            return btn;
+          });
+        }
+        return [];
+      },
+      _nodes: nodes,
+    };
+    return root;
+  };
+
+  try {
+    const { openMatchModal } = await import('../public/js/components/modals.js');
+    const { openDoublesMatchModal } = await import('../public/js/components/doublesModals.js');
+    const snap = buildChampionshipSnapshot({
+      settings: DEFAULT_SETTINGS,
+      players,
+      matches: soloMatches,
+      doublesMatches,
+    });
+
+    const soloRoot = makeTrackedModalRoot();
+    openMatchModal({ modalRoot: soloRoot, state: snap });
+    assert.equal(soloRoot._nodes.get('#slot-name-1').textContent, 'Harlen M.');
+    assert.equal(soloRoot._nodes.get('#slot-label-1').textContent, 'Jogador 1 • 🏆 Vencedor');
+    assert.equal(soloRoot._nodes.get('#slot-name-2').textContent, 'Escolher...');
+    assert.equal(soloRoot._nodes.get('#slot-btn-2')._classes.has('is-picking'), true);
+    assert.equal(soloRoot._nodes.get('#save-match-btn').disabled, true);
+
+    const duoRoot = makeTrackedModalRoot();
+    openDoublesMatchModal({ modalRoot: duoRoot, state: snap });
+    assert.equal(duoRoot._nodes.get('#dslot-name-0').textContent, 'Harlen M.');
+    assert.equal(duoRoot._nodes.get('#dslot-name-1').textContent, 'Leonardo M.');
+    assert.equal(
+      duoRoot._nodes.get('.doubles-team-box.is-t1 .doubles-team-box-title').textContent,
+      'Dupla A • 🏆 Vencedora',
+    );
+    assert.equal(duoRoot._nodes.get('#dslot-name-2').textContent, 'Escolher...');
+    assert.equal(duoRoot._nodes.get('#dslot-name-3').textContent, 'Escolher...');
+    assert.equal(duoRoot._nodes.get('#save-doubles-btn').disabled, true);
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;

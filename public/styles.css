@@ -1482,6 +1482,18 @@ body.modal-open {
   background: var(--primary-soft);
 }
 
+.duel-slot.is-empty .duel-slot-name {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 600;
+}
+
+.avatar-placeholder {
+  background: #e2e8f0;
+  color: var(--text-muted);
+  border: 1.5px dashed var(--border-strong);
+}
+
 .duel-slot-meta {
   min-width: 0;
   display: flex;

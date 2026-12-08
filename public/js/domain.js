@@ -96,6 +96,61 @@ export function getMatchScoreAward(
   };
 }
 
+function toValidTimestamp(iso) {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function pickMostRecentMatch(list = []) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  let best = list[0];
+  for (let i = 1; i < list.length; i += 1) {
+    const cur = list[i];
+    const cDiff =
+      toValidTimestamp(cur.createdAt || cur.playedAt) -
+      toValidTimestamp(best.createdAt || best.playedAt);
+    if (cDiff > 0) {
+      best = cur;
+      continue;
+    }
+    if (cDiff === 0) {
+      const pDiff = toValidTimestamp(cur.playedAt) - toValidTimestamp(best.playedAt);
+      if (pDiff > 0 || (pDiff === 0 && Number(cur.id) > Number(best.id))) {
+        best = cur;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Return the winner's player ID from the most recently saved solo match if still active.
+ */
+export function getLatestSoloWinnerId(matches = [], players = []) {
+  const latest = pickMostRecentMatch(matches);
+  if (!latest || latest.score1 === latest.score2) return null;
+  const winnerId = latest.score1 > latest.score2 ? latest.player1Id : latest.player2Id;
+  if (!Array.isArray(players) || players.length === 0) return winnerId;
+  return players.some((p) => p.id === winnerId && p.active !== false) ? winnerId : null;
+}
+
+/**
+ * Return the winning [player1Id, player2Id] pair from the most recently saved doubles match if both remain active.
+ */
+export function getLatestDoublesWinnerIds(doublesMatches = [], players = []) {
+  const latest = pickMostRecentMatch(doublesMatches);
+  if (!latest || latest.score1 === latest.score2) return null;
+  const pair =
+    latest.score1 > latest.score2
+      ? [latest.team1Player1Id, latest.team1Player2Id]
+      : [latest.team2Player1Id, latest.team2Player2Id];
+  if (!pair[0] || !pair[1] || pair[0] === pair[1]) return null;
+  if (!Array.isArray(players) || players.length === 0) return pair;
+  const isActive = (id) => players.some((p) => p.id === id && p.active !== false);
+  return isActive(pair[0]) && isActive(pair[1]) ? pair : null;
+}
+
 export function normalizeName(name) {
   return String(name ?? '').trim().replace(/\s+/g, ' ');
 }
