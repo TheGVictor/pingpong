@@ -2581,6 +2581,20 @@ body.modal-open {
   box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.14);
 }
 
+.challenge-card.is-accepted {
+  border: 1.5px solid #6ee7b7;
+  background: linear-gradient(180deg, #f6fef9 0%, var(--surface) 48%);
+}
+
+.challenge-card.is-accepted.is-mine {
+  border-color: var(--win);
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.16);
+}
+
+.challenge-card.is-accepted .challenge-vs {
+  color: var(--win);
+}
+
 .challenge-card-top {
   display: flex;
   align-items: center;
@@ -2657,6 +2671,12 @@ body.modal-open {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.challenge-stakes-note.is-accepted {
+  color: #065f46;
+  background: var(--win-soft);
+  border-color: #a7f3d0;
 }
 
 .challenge-info-pill-btn {

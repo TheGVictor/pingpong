@@ -281,7 +281,7 @@ export function renderProfilesView({
                     `;
 
                 return `
-                  <div class="challenge-card ${isMine ? 'is-mine' : ''}">
+                  <div class="challenge-card ${isAccepted ? 'is-accepted' : ''} ${isMine ? 'is-mine' : ''}">
                     <div class="challenge-card-top">
                       <div class="challenge-duel">
                         ${renderAvatar(c1, 'avatar-sm')}
@@ -304,8 +304,8 @@ export function renderProfilesView({
                         ${statusBadgeHtml}
                       </div>
                     </div>
-                    <div class="challenge-stakes-note">
-                      <span>⚔️ ${isAccepted ? 'Confronto confirmado' : 'Aguardando resposta'}</span>
+                    <div class="challenge-stakes-note ${isAccepted ? 'is-accepted' : ''}">
+                      <span>${isAccepted ? '✅ Confronto confirmado' : '⚔️ Aguardando resposta'}</span>
                       <span>Vitória <strong>+5 pts</strong> • Derrota <strong>-1 pt</strong></span>
                     </div>
                     ${
