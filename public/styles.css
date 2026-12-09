@@ -59,6 +59,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.app-shell {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 button,
 input,
 select {
@@ -261,6 +267,8 @@ button {
   min-height: 36px;
   padding: 0 12px;
   font-size: 0.82rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-primary {
@@ -2569,6 +2577,9 @@ body.modal-open {
 
 /* X1 Challenges Board */
 .challenges-board {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
   border: 1.5px solid #fdba74;
   border-radius: var(--radius-lg);
@@ -2585,6 +2596,14 @@ body.modal-open {
   align-items: center;
   justify-content: space-between;
   gap: 8px 10px;
+}
+
+.challenges-board-header > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .challenges-board-title {
@@ -2681,6 +2700,7 @@ body.modal-open {
   font-weight: 800;
   padding: 2px 8px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .challenge-status-pill {
@@ -2689,6 +2709,7 @@ body.modal-open {
   padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid transparent;
+  white-space: nowrap;
 }
 
 .challenge-status-pill.is-pending {
@@ -2731,8 +2752,13 @@ body.modal-open {
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 800;
-  padding: 3px 9px;
-  min-height: 28px;
+  padding: 4px 10px;
+  min-height: 30px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .challenge-info-pill-btn:hover {
@@ -3780,14 +3806,6 @@ body.modal-open {
 }
 
 /* Period Filter Pills & Stepper */
-.period-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .period-filter-bar[hidden] {
   display: none;
 }
@@ -3807,6 +3825,7 @@ body.modal-open {
   padding: 6px 13px;
   font-size: 0.79rem;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: all 0.14s ease;
@@ -3871,6 +3890,9 @@ body.modal-open {
 
 /* Collapsible Challenges Header & Sort Pills */
 .challenges-collapse-trigger {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
   border: none;
   background: transparent;
   padding: 2px 4px;
@@ -3899,11 +3921,13 @@ body.modal-open {
 }
 
 .period-filter-bar {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  flex-direction: column;
-  align-items: stretch;
   gap: 8px;
 }
 
@@ -3913,22 +3937,18 @@ body.modal-open {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .sort-pills-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  width: 100%;
   max-width: 100%;
   min-width: 0;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-}
-
-.sort-pills-row::-webkit-scrollbar {
-  display: none;
 }
 
 .sort-pill {
@@ -3936,8 +3956,8 @@ body.modal-open {
   background: var(--surface-muted);
   color: var(--text-secondary);
   border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 0.75rem;
+  padding: 5px 10px;
+  font-size: 0.74rem;
   font-weight: 700;
   white-space: nowrap;
   flex-shrink: 0;
