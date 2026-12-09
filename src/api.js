@@ -644,7 +644,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
             res.writeHead(304, {
               ETag: `"${fastRev}"`,
               'Cache-Control': 'no-cache',
-              Vary: 'Accept-Encoding, If-None-Match',
+              Vary: 'Accept-Encoding',
               ...SECURITY_HEADERS,
             });
             res.end();
@@ -668,7 +668,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         res.writeHead(304, {
           ETag: entry.etag,
           'Cache-Control': 'no-cache',
-          Vary: 'Accept-Encoding, If-None-Match',
+          Vary: 'Accept-Encoding',
           ...SECURITY_HEADERS,
         });
         res.end();
@@ -683,7 +683,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           ? {
               ETag: entry.etag,
               'Cache-Control': 'no-cache',
-              Vary: 'Accept-Encoding, If-None-Match',
+              Vary: 'Accept-Encoding',
             }
           : {},
         req,

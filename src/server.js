@@ -84,7 +84,7 @@ function sendStaticAsset(req, res, asset) {
     res.writeHead(304, {
       ETag: asset.etag,
       'Cache-Control': asset.cacheControl,
-      Vary: 'Accept-Encoding, If-None-Match',
+      Vary: 'Accept-Encoding',
       ...SECURITY_HEADERS,
     });
     res.end();
@@ -99,7 +99,7 @@ function sendStaticAsset(req, res, asset) {
     'Content-Type': asset.contentType,
     'Cache-Control': asset.cacheControl,
     ETag: asset.etag,
-    Vary: 'Accept-Encoding, If-None-Match',
+    Vary: 'Accept-Encoding',
     ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
     ...SECURITY_HEADERS,
   });
