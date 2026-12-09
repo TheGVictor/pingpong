@@ -49,7 +49,7 @@ async function loadCachedStaticAsset(filePath, stat) {
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES.get(ext) || 'application/octet-stream';
-  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=300';
+  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=0, must-revalidate';
   const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
   const content = await fs.readFile(filePath);
   const gzipContent =
