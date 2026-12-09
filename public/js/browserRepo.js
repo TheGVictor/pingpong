@@ -29,7 +29,11 @@ export function createBrowserStore() {
       }
     },
     async save(doc) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+      } catch {
+        // Ignore storage quota or private-mode restrictions.
+      }
     },
   });
 

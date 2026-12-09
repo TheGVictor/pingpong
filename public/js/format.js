@@ -38,19 +38,27 @@ export function getShortName(name) {
   return `${parts[0]} ${parts[1][0]}.`;
 }
 
-const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
-  day: '2-digit',
-  month: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const DATE_TIME_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return null;
+  }
+})();
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function formatDateTime(isoString) {
   if (!isoString) return '';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return '';
-  return DATE_TIME_FORMATTER.format(date);
+  if (DATE_TIME_FORMATTER) return DATE_TIME_FORMATTER.format(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function formatAddedTimestamp(isoString) {

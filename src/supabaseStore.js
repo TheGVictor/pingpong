@@ -282,10 +282,16 @@ export function createSupabaseStore({ url, key }) {
   async function restRequest(pathWithQuery, { method = 'GET', body, prefer } = {}) {
     const headers = buildAuthHeaders(prefer);
 
+    const signal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(8500)
+        : undefined;
+
     const response = await fetch(`${restBase}${pathWithQuery}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(signal ? { signal } : {}),
     });
 
     const text = await response.text();

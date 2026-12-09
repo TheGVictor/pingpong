@@ -84,7 +84,9 @@ export function openAuthEntryModal({ modalRoot, onSuccess, onToast }) {
   const errBox = modalRoot.querySelector('#auth-entry-error');
   const submitBtn = modalRoot.querySelector('#auth-submit-btn');
 
-  nameInput.focus();
+  if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+    nameInput.focus();
+  }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();

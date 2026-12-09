@@ -23,23 +23,50 @@ function saveStoredToken(token) {
   }
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 12000;
+
 async function requestJson(url, options = {}) {
+  const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, headers: extraHeaders, ...fetchOptions } = options;
   const token = readStoredToken();
-  const response = await fetch(url, {
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timerId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  let response;
+  try {
+    response = await fetch(url, {
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(extraHeaders || {}),
+      },
+      ...(controller ? { signal: controller.signal } : {}),
+      ...fetchOptions,
+    });
+  } catch (err) {
+    if (timedOut || err?.name === 'AbortError') {
+      const timeoutErr = new Error('Conexão lenta ou servidor demorou para responder.');
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+  }
 
   const text = await response.text();
   let data = {};
   if (text) {
     try {
-      data = JSON.parse(text);
+      const parsed = JSON.parse(text);
+      data = parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
       const parseErr = new Error(
         `Resposta inesperada da API (${response.status}). Verifique o deploy da rota ${url}.`,
@@ -232,7 +259,9 @@ export const api = {
         }),
 
   getAuthMe: () =>
-    useBrowserFallback ? browserStore.getAuthMe() : requestJson('/api/auth/me'),
+    useBrowserFallback
+      ? browserStore.getAuthMe()
+      : requestJson('/api/auth/me', { timeoutMs: 5000 }),
 
   enterAuth: async (payload) => {
     if (useBrowserFallback) return browserStore.enterAuth(payload);

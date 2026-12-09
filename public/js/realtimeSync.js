@@ -26,6 +26,7 @@ export function createRealtimeSync({
 }) {
   const clientId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   const localRevisions = new Set();
+  const localRevisionTimers = new Set();
 
   let currentConfigKey = '';
   let realtimeConfig = null;
@@ -44,8 +45,14 @@ export function createRealtimeSync({
   let syncQueued = false;
   let destroyed = false;
 
-  const bc =
-    typeof BroadcastChannel === 'function' ? new BroadcastChannel(BROADCAST_CHANNEL_NAME) : null;
+  let bc = null;
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      bc = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+    } catch {
+      bc = null;
+    }
+  }
 
   function emitStatus(overrideStatus = null) {
     if (typeof onStatusChange !== 'function') return;
@@ -232,7 +239,16 @@ export function createRealtimeSync({
       return;
     }
 
-    const socket = new WebSocket(socketUrl);
+    let socket;
+    try {
+      socket = new WebSocket(socketUrl);
+    } catch {
+      activeTransport = 'poll';
+      transportConnected = false;
+      emitStatus();
+      scheduleNextPoll();
+      return;
+    }
     ws = socket;
 
     socket.addEventListener('open', () => {
@@ -324,7 +340,16 @@ export function createRealtimeSync({
       return;
     }
 
-    const es = new EventSource(cfg.eventsUrl);
+    let es;
+    try {
+      es = new EventSource(cfg.eventsUrl);
+    } catch {
+      activeTransport = 'poll';
+      transportConnected = false;
+      emitStatus();
+      scheduleNextPoll();
+      return;
+    }
     eventSource = es;
 
     const markConnected = () => {
@@ -389,7 +414,11 @@ export function createRealtimeSync({
   function markLocalMutation(revision) {
     if (revision) {
       localRevisions.add(revision);
-      setTimeout(() => localRevisions.delete(revision), 15000);
+      const timerId = setTimeout(() => {
+        localRevisionTimers.delete(timerId);
+        localRevisions.delete(revision);
+      }, 15000);
+      localRevisionTimers.add(timerId);
     }
 
     if (bc) {
@@ -483,7 +512,17 @@ export function createRealtimeSync({
     clearPollTimer();
     cleanupWs();
     cleanupSse();
-    if (bc) bc.close();
+    for (const timerId of localRevisionTimers) {
+      clearTimeout(timerId);
+    }
+    localRevisionTimers.clear();
+    if (bc) {
+      try {
+        bc.close();
+      } catch {
+        // Ignore close errors.
+      }
+    }
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('focus', onWindowFocus);
     window.removeEventListener('pageshow', onWindowFocus);

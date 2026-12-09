@@ -877,8 +877,15 @@ rulesBadgeBtn.addEventListener('click', openSettings);
 
 async function bootstrap() {
   try {
-    appState = await api.getState();
-    const authRes = await api.getAuthMe().catch(() => ({ user: null }));
+    const authPromise = api.getAuthMe().catch(() => ({ user: null }));
+    try {
+      appState = await api.getState();
+    } catch (firstErr) {
+      appState = await api.getState().catch(() => {
+        throw firstErr;
+      });
+    }
+    const authRes = await authPromise;
     currentUser = authRes?.user || null;
 
     renderApp();
@@ -916,6 +923,10 @@ async function bootstrap() {
       retryBtn.addEventListener('click', bootstrap);
     }
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.__pingpongAppBooted = true;
 }
 
 bootstrap();

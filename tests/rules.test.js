@@ -945,3 +945,79 @@ test('latest match winner stays pre-filled in new solo and doubles modals after 
     else globalThis.window = prevWin;
   }
 });
+
+test('mobile/webview resilience: realtimeSync and browserStore survive SecurityError on BroadcastChannel, WebSocket, EventSource, and localStorage', async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevBC = globalThis.BroadcastChannel;
+  const prevWS = globalThis.WebSocket;
+  const prevES = globalThis.EventSource;
+
+  globalThis.window = {
+    location: { protocol: 'https:', hostname: 'pingpong.vercel.app' },
+    localStorage: {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.BroadcastChannel = class {
+    constructor() {
+      throw new Error('SecurityError: BroadcastChannel blocked');
+    }
+  };
+  globalThis.WebSocket = class {
+    constructor() {
+      throw new Error('SecurityError: WebSocket blocked');
+    }
+  };
+  globalThis.EventSource = class {
+    constructor() {
+      throw new Error('SecurityError: EventSource blocked');
+    }
+  };
+
+  try {
+    const { createRealtimeSync } = await import('../public/js/realtimeSync.js');
+    const { createBrowserStore } = await import('../public/js/browserRepo.js');
+    const { compareNamesPt } = await import('../public/js/domain.js');
+
+    const sync = createRealtimeSync({
+      getRevision: () => 'rev-1',
+      getStorageMode: () => 'supabase',
+      onRemoteState: () => {},
+      onStatusChange: () => {},
+    });
+    sync.start({ mode: 'supabase', url: 'https://x.supabase.co', publishableKey: 'sb_publishable_x' });
+    sync.start({ mode: 'sse', eventsUrl: '/api/events', pollMs: 5000 });
+    sync.markLocalMutation('rev-2');
+    sync.destroy();
+
+    const browserRepo = createBrowserStore();
+    const state = await browserRepo.getState();
+    assert.equal(state.players.length, 7);
+    assert.equal(compareNamesPt('Ana', 'Bruno') < 0, true);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevBC === undefined) delete globalThis.BroadcastChannel;
+    else globalThis.BroadcastChannel = prevBC;
+    if (prevWS === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWS;
+    if (prevES === undefined) delete globalThis.EventSource;
+    else globalThis.EventSource = prevES;
+  }
+});

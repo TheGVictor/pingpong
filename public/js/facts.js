@@ -6,16 +6,24 @@ import {
 } from './domain.js';
 import { getShortName } from './format.js';
 
-const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
-  day: '2-digit',
-  month: '2-digit',
-});
+const SHORT_DATE_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+    });
+  } catch {
+    return null;
+  }
+})();
 
 function formatFactDate(isoString) {
   if (!isoString) return 'hoje';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return 'hoje';
-  return SHORT_DATE_FORMATTER.format(date);
+  if (SHORT_DATE_FORMATTER) return SHORT_DATE_FORMATTER.format(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}`;
 }
 
 export const RESENHA_PACK = Object.freeze([

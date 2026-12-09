@@ -1368,12 +1368,17 @@ body.modal-open {
 
 .modal-backdrop {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 60;
   background: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
   overscroll-behavior: contain;
 }
@@ -1389,6 +1394,7 @@ body.modal-open {
 .modal-sheet {
   width: 100%;
   max-width: 540px;
+  max-height: 92vh;
   max-height: 92dvh;
   background: var(--surface);
   border-radius: 22px 22px 0 0;
@@ -1427,6 +1433,8 @@ body.modal-open {
 
 .modal-body {
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -1507,6 +1515,10 @@ body.modal-open {
 
 .duel-slot-select {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -1848,6 +1860,7 @@ body.modal-open {
   background: #071936;
   color: #e2e8f0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: hidden;
 }
 
 .live-marquee-bar[hidden] {

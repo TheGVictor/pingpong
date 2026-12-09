@@ -36,6 +36,7 @@ export const SECURITY_HEADERS = Object.freeze({
 });
 
 function acceptsGzip(req) {
+  if (process.env.VERCEL) return false;
   const header = req?.headers?.['accept-encoding'];
   return typeof header === 'string' && /\bgzip\b/i.test(header);
 }

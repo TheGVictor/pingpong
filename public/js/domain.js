@@ -160,10 +160,23 @@ export function getLatestDoublesWinnerIds(doublesMatches = [], players = []) {
   return isActive(pair[0]) && isActive(pair[1]) ? pair : null;
 }
 
-const PT_BR_COLLATOR = new Intl.Collator('pt-BR', { sensitivity: 'base' });
+const PT_BR_COLLATOR = (() => {
+  try {
+    return new Intl.Collator('pt-BR', { sensitivity: 'base' });
+  } catch {
+    return null;
+  }
+})();
 
 export function compareNamesPt(a, b) {
-  return PT_BR_COLLATOR.compare(String(a ?? ''), String(b ?? ''));
+  const strA = String(a ?? '');
+  const strB = String(b ?? '');
+  if (PT_BR_COLLATOR) return PT_BR_COLLATOR.compare(strA, strB);
+  try {
+    return strA.localeCompare(strB, 'pt-BR', { sensitivity: 'base' });
+  } catch {
+    return strA.localeCompare(strB);
+  }
 }
 
 export function sortByTimestampAndId(
@@ -189,7 +202,12 @@ export function normalizeName(name) {
 }
 
 export function toNameKey(name) {
-  return normalizeName(name).toLocaleLowerCase('pt-BR');
+  const normalized = normalizeName(name);
+  try {
+    return normalized.toLocaleLowerCase('pt-BR');
+  } catch {
+    return normalized.toLowerCase();
+  }
 }
 
 export function sanitizePhotoUrl(raw) {
