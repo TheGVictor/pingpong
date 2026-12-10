@@ -18,6 +18,7 @@ import {
   renderAvatar,
 } from '../format.js';
 import { createModalHost } from './modalHost.js';
+import { renderLiveScoreBoard, wireLiveScoreBoard } from './liveScoreBoard.js';
 import { openPhotoCropModal, openPhotoViewerModal } from './photoCropper.js';
 
 function toLocalDateTimeValue(iso) {
@@ -102,40 +103,12 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
           </div>
         </div>
 
-        <div class="simple-score-board">
-          <div class="simple-score-grid">
-            <div class="simple-score-col">
-              <label class="simple-score-name" for="score-input-1" id="score-label-1"></label>
-              <input
-                type="number"
-                inputmode="numeric"
-                min="0"
-                max="99"
-                id="score-input-1"
-                class="simple-score-input tabular"
-                placeholder="0"
-                value="${escapeHtml(score1Raw)}"
-              />
-            </div>
-
-            <span class="simple-score-x" aria-hidden="true">×</span>
-
-            <div class="simple-score-col">
-              <label class="simple-score-name" for="score-input-2" id="score-label-2"></label>
-              <input
-                type="number"
-                inputmode="numeric"
-                min="0"
-                max="99"
-                id="score-input-2"
-                class="simple-score-input tabular"
-                placeholder="0"
-                value="${escapeHtml(score2Raw)}"
-              />
-            </div>
-          </div>
-          <div class="simple-score-hint" id="simple-rule-hint"></div>
-        </div>
+        ${renderLiveScoreBoard({
+          prefix: '',
+          hintId: 'simple-rule-hint',
+          score1Raw,
+          score2Raw,
+        })}
 
         <div id="match-status-banner" class="rule-status-banner is-warn"></div>
 
@@ -190,21 +163,12 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
   const slotSelect2 = modalRoot.querySelector('#slot-select-2');
   const scoreLabel1 = modalRoot.querySelector('#score-label-1');
   const scoreLabel2 = modalRoot.querySelector('#score-label-2');
-  const scoreInput1 = modalRoot.querySelector('#score-input-1');
-  const scoreInput2 = modalRoot.querySelector('#score-input-2');
   const ruleHint = modalRoot.querySelector('#simple-rule-hint');
   const statusBanner = modalRoot.querySelector('#match-status-banner');
   const saveBtn = modalRoot.querySelector('#save-match-btn');
 
   const getPlayer = (id) =>
     id ? selectablePlayers.find((p) => p.id === Number(id)) || null : null;
-
-  const parseScore = (raw) => {
-    const trimmed = String(raw ?? '').trim();
-    if (!trimmed) return null;
-    const num = Number(trimmed);
-    return Number.isInteger(num) && num >= 0 ? num : Number.NaN;
-  };
 
   const isActiveChallengePair = () => {
     if (match) return Boolean(match.isChallenge);
@@ -218,18 +182,19 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     );
   };
 
+  let scoreCtrl = null;
+
   const syncStatusBanner = () => {
     const p1 = getPlayer(player1Id);
     const p2 = getPlayer(player2Id);
-    const s1 = parseScore(score1Raw);
-    const s2 = parseScore(score2Raw);
+    const [s1, s2] = scoreCtrl ? scoreCtrl.getScores() : [null, null];
 
     if (!p1 || !p2) {
       statusBanner.className = 'rule-status-banner is-warn';
       statusBanner.textContent =
         keptWinnerId && p1 && !p2
-          ? `🏆 ${getShortName(p1.name)} mantido! Escolha quem enfrenta no Jogador 2 e digite o placar.`
-          : 'Selecione os dois jogadores e digite o placar da partida.';
+          ? `🏆 ${getShortName(p1.name)} mantido! Escolha quem enfrenta no Jogador 2 e marque no + / −.`
+          : 'Selecione os dois jogadores e marque os pontos no + / − ou digite.';
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -240,8 +205,8 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
       statusBanner.textContent = isChallenge
-        ? '⚔️ Desafio aceito! Vitória +5 pts • Derrota -1 pt — digite o placar.'
-        : `Digite os pontos de cada jogador (partida até ${currentSettings.pointsToWin} pontos).`;
+        ? '⚔️ Desafio aceito! Vitória +5 pts • Derrota -1 pt — use + / − ou digite o placar.'
+        : `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin} pts).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -370,33 +335,27 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     syncAll();
   });
 
+  scoreCtrl = wireLiveScoreBoard({
+    modalRoot,
+    prefix: '',
+    initialScore1: score1Raw,
+    initialScore2: score2Raw,
+    onChange: () => syncStatusBanner(),
+  });
+
   modalRoot.querySelector('#swap-players-btn').addEventListener('click', () => {
     const tmpP = player1Id;
     player1Id = player2Id;
     player2Id = tmpP;
-    const tmpS = score1Raw;
-    score1Raw = score2Raw;
-    score2Raw = tmpS;
-    scoreInput1.value = score1Raw;
-    scoreInput2.value = score2Raw;
+    scoreCtrl.swapScores();
     syncAll();
-  });
-
-  scoreInput1.addEventListener('input', () => {
-    score1Raw = scoreInput1.value;
-    syncStatusBanner();
-  });
-  scoreInput2.addEventListener('input', () => {
-    score2Raw = scoreInput2.value;
-    syncStatusBanner();
   });
 
   modalRoot.querySelector('#cancel-match-btn').addEventListener('click', close);
 
   formEl.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const s1 = parseScore(score1Raw);
-    const s2 = parseScore(score2Raw);
+    const [s1, s2] = scoreCtrl.getScores();
     if (!player1Id || !player2Id || s1 === null || s2 === null) return;
 
     const playedAtInput = modalRoot.querySelector('#match-played-at').value;

@@ -1021,3 +1021,136 @@ test('mobile/webview resilience: realtimeSync and browserStore survive SecurityE
     else globalThis.EventSource = prevES;
   }
 });
+
+test('solo and doubles modals support live + / - real-time score stepper, reset, and swap', async () => {
+  const players = [
+    { id: 1, name: 'Aneska Karina', color: '#c2185b', active: true },
+    { id: 2, name: 'Gabriel Sancinetti', color: '#0f4c81', active: true },
+    { id: 3, name: 'Harlen Mendes', color: '#e65100', active: true },
+    { id: 4, name: 'Leonardo Magalhães', color: '#00796b', active: true },
+  ];
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = { scrollY: 0, scrollTo: () => {} };
+  globalThis.document = {
+    body: { classList: { contains: () => false, add: () => {}, remove: () => {} }, style: {} },
+    documentElement: { classList: { add: () => {}, remove: () => {} } },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  function makeInteractiveModalRoot() {
+    const nodes = new Map();
+    const getNode = (sel) => {
+      if (!nodes.has(sel)) {
+        const classes = new Set();
+        const listeners = new Map();
+        const node = {
+          textContent: '',
+          innerHTML: '',
+          value: '',
+          disabled: false,
+          hidden: false,
+          style: {},
+          className: '',
+          dataset: {},
+          classList: {
+            toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : force ? classes.add(c) : classes.delete(c)),
+            contains: (c) => classes.has(c),
+            add: (c) => classes.add(c),
+            remove: (c) => classes.delete(c),
+          },
+          _classes: classes,
+          addEventListener: (ev, fn) => {
+            if (!listeners.has(ev)) listeners.set(ev, []);
+            listeners.get(ev).push(fn);
+          },
+          trigger: (ev) => (listeners.get(ev) || []).forEach((fn) => fn({ target: node, preventDefault() {} })),
+          querySelectorAll: () => [],
+          querySelector: (s) => getNode(s),
+        };
+        nodes.set(sel, node);
+      }
+      return nodes.get(sel);
+    };
+    return {
+      id: 'modal-root',
+      innerHTML: '',
+      hidden: true,
+      style: {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: (sel) => getNode(sel),
+      querySelectorAll: (sel) =>
+        sel === '[data-dslot]'
+          ? [0, 1, 2, 3].map((idx) => {
+              const btn = getNode(`[data-dslot="${idx}"]`);
+              btn.dataset = { dslot: String(idx) };
+              return btn;
+            })
+          : [],
+      _nodes: nodes,
+    };
+  }
+
+  try {
+    const { openMatchModal } = await import('../public/js/components/modals.js');
+    const { openDoublesMatchModal } = await import('../public/js/components/doublesModals.js');
+    const snap = buildChampionshipSnapshot({
+      settings: DEFAULT_SETTINGS,
+      players,
+      matches: [],
+      doublesMatches: [],
+    });
+
+    const soloRoot = makeInteractiveModalRoot();
+    openMatchModal({ modalRoot: soloRoot, state: snap });
+    assert.match(soloRoot.innerHTML, /id="score-plus-1"/);
+    assert.match(soloRoot.innerHTML, /id="score-minus-1"/);
+    assert.match(soloRoot.innerHTML, /id="score-reset-btn"/);
+    assert.equal(soloRoot._nodes.get('#score-minus-1').disabled, true);
+    assert.equal(soloRoot._nodes.get('#score-minus-2').disabled, true);
+    assert.equal(soloRoot._nodes.get('#score-reset-btn').hidden, true);
+
+    for (let i = 0; i < 7; i += 1) soloRoot._nodes.get('#score-plus-1').trigger('click');
+    assert.equal(soloRoot._nodes.get('#score-input-1').value, '7');
+    assert.equal(soloRoot._nodes.get('#score-input-2').value, '0');
+    assert.equal(soloRoot._nodes.get('#score-minus-1').disabled, false);
+    assert.equal(soloRoot._nodes.get('#score-minus-2').disabled, true);
+    assert.equal(soloRoot._nodes.get('#score-reset-btn').hidden, false);
+    assert.equal(soloRoot._nodes.get('#save-match-btn').disabled, false);
+
+    soloRoot._nodes.get('#score-minus-1').trigger('click');
+    assert.equal(soloRoot._nodes.get('#score-input-1').value, '6');
+    assert.equal(soloRoot._nodes.get('#save-match-btn').disabled, true);
+
+    soloRoot._nodes.get('#swap-players-btn').trigger('click');
+    assert.equal(soloRoot._nodes.get('#score-input-1').value, '0');
+    assert.equal(soloRoot._nodes.get('#score-input-2').value, '6');
+
+    soloRoot._nodes.get('#score-reset-btn').trigger('click');
+    assert.equal(soloRoot._nodes.get('#score-input-1').value, '');
+    assert.equal(soloRoot._nodes.get('#score-input-2').value, '');
+    assert.equal(soloRoot._nodes.get('#score-reset-btn').hidden, true);
+
+    const duoRoot = makeInteractiveModalRoot();
+    openDoublesMatchModal({ modalRoot: duoRoot, state: snap });
+    assert.match(duoRoot.innerHTML, /id="dscore-plus-1"/);
+    assert.match(duoRoot.innerHTML, /id="dscore-minus-2"/);
+    assert.match(duoRoot.innerHTML, /id="dscore-reset-btn"/);
+    for (let i = 0; i < 7; i += 1) duoRoot._nodes.get('#dscore-plus-2').trigger('click');
+    assert.equal(duoRoot._nodes.get('#dscore-input-1').value, '0');
+    assert.equal(duoRoot._nodes.get('#dscore-input-2').value, '7');
+    assert.equal(duoRoot._nodes.get('#save-doubles-btn').disabled, false);
+
+    duoRoot._nodes.get('#dscore-minus-2').trigger('click');
+    assert.equal(duoRoot._nodes.get('#dscore-input-2').value, '6');
+    assert.equal(duoRoot._nodes.get('#save-doubles-btn').disabled, true);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});

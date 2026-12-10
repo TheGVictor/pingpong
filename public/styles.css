@@ -1642,7 +1642,7 @@ body.modal-open {
 .simple-score-board {
   background: linear-gradient(155deg, var(--navy) 0%, var(--primary) 100%);
   border-radius: var(--radius-lg);
-  padding: 16px 14px 12px;
+  padding: 14px 12px 12px;
   color: #ffffff;
   display: flex;
   flex-direction: column;
@@ -1651,9 +1651,9 @@ body.modal-open {
 
 .simple-score-grid {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .simple-score-col {
@@ -1675,38 +1675,137 @@ body.modal-open {
 }
 
 .simple-score-input {
-  width: 96px;
-  height: 64px;
+  width: 100%;
+  max-width: 112px;
+  height: 58px;
   text-align: center;
-  font-size: 2.15rem;
+  font-size: 2.05rem;
   font-weight: 800;
   border-radius: 14px;
   border: 2px solid rgba(255, 255, 255, 0.28);
   background: rgba(9, 34, 71, 0.55);
   color: #ffffff;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.simple-score-input::-webkit-inner-spin-button,
+.simple-score-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .simple-score-input::placeholder {
   color: rgba(255, 255, 255, 0.32);
 }
 
+.simple-score-input.is-leading {
+  border-color: rgba(251, 146, 60, 0.85);
+  background: rgba(9, 34, 71, 0.78);
+}
+
 .simple-score-input:focus {
   outline: none;
   border-color: var(--accent);
-  background: rgba(9, 34, 71, 0.8);
+  background: rgba(9, 34, 71, 0.85);
+}
+
+.simple-score-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 112px;
+}
+
+.score-step-btn {
+  height: 44px;
+  min-width: 40px;
+  border-radius: 12px;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.08s ease, background 0.14s ease, opacity 0.14s ease;
+}
+
+.score-step-btn.is-minus {
+  flex: 1;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(9, 34, 71, 0.5);
+  color: #e2e8f0;
+}
+
+.score-step-btn.is-minus:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.score-step-btn.is-plus {
+  flex: 1.45;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(249, 115, 22, 0.35);
+}
+
+.score-step-btn.is-plus:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.score-step-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.score-step-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .simple-score-x {
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   font-weight: 800;
   color: rgba(255, 255, 255, 0.55);
-  margin-top: 22px;
+  margin-bottom: 26px;
+}
+
+.simple-score-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .simple-score-hint {
   text-align: center;
   font-size: 0.76rem;
   color: #cbd5e1;
+}
+
+.score-reset-btn {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.score-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.score-reset-btn[hidden] {
+  display: none;
 }
 
 /* Quick Add Player Bar */

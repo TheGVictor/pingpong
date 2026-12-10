@@ -19,6 +19,7 @@ import {
   renderAvatar,
 } from '../format.js';
 import { createModalHost } from './modalHost.js';
+import { renderLiveScoreBoard, wireLiveScoreBoard } from './liveScoreBoard.js';
 
 function toLocalDateTimeValue(iso) {
   const date = iso ? new Date(iso) : new Date();
@@ -182,40 +183,12 @@ export function openDoublesMatchModal({
           </div>
         </div>
 
-        <div class="simple-score-board">
-          <div class="simple-score-grid">
-            <div class="simple-score-col">
-              <label class="simple-score-name" for="dscore-input-1" id="dscore-label-1"></label>
-              <input
-                type="number"
-                inputmode="numeric"
-                min="0"
-                max="99"
-                id="dscore-input-1"
-                class="simple-score-input tabular"
-                placeholder="0"
-                value="${escapeHtml(score1Raw)}"
-              />
-            </div>
-
-            <span class="simple-score-x" aria-hidden="true">×</span>
-
-            <div class="simple-score-col">
-              <label class="simple-score-name" for="dscore-input-2" id="dscore-label-2"></label>
-              <input
-                type="number"
-                inputmode="numeric"
-                min="0"
-                max="99"
-                id="dscore-input-2"
-                class="simple-score-input tabular"
-                placeholder="0"
-                value="${escapeHtml(score2Raw)}"
-              />
-            </div>
-          </div>
-          <div class="simple-score-hint" id="doubles-rule-hint"></div>
-        </div>
+        ${renderLiveScoreBoard({
+          prefix: 'd',
+          hintId: 'doubles-rule-hint',
+          score1Raw,
+          score2Raw,
+        })}
 
         <div id="doubles-status-banner" class="rule-status-banner is-warn"></div>
 
@@ -233,8 +206,6 @@ export function openDoublesMatchModal({
   const formEl = modalRoot.querySelector('#doubles-entry-form');
   const scoreLabel1 = modalRoot.querySelector('#dscore-label-1');
   const scoreLabel2 = modalRoot.querySelector('#dscore-label-2');
-  const scoreInput1 = modalRoot.querySelector('#dscore-input-1');
-  const scoreInput2 = modalRoot.querySelector('#dscore-input-2');
   const ruleHint = modalRoot.querySelector('#doubles-rule-hint');
   const statusBanner = modalRoot.querySelector('#doubles-status-banner');
   const saveBtn = modalRoot.querySelector('#save-doubles-btn');
@@ -245,27 +216,21 @@ export function openDoublesMatchModal({
   const getPlayer = (id) =>
     id ? selectablePlayers.find((p) => p.id === Number(id)) || null : null;
 
-  const parseScore = (raw) => {
-    const trimmed = String(raw ?? '').trim();
-    if (!trimmed) return null;
-    const num = Number(trimmed);
-    return Number.isInteger(num) && num >= 0 ? num : Number.NaN;
-  };
+  let scoreCtrl = null;
 
   const syncStatusBanner = () => {
     const p1 = getPlayer(slots[0]);
     const p2 = getPlayer(slots[1]);
     const p3 = getPlayer(slots[2]);
     const p4 = getPlayer(slots[3]);
-    const s1 = parseScore(score1Raw);
-    const s2 = parseScore(score2Raw);
+    const [s1, s2] = scoreCtrl ? scoreCtrl.getScores() : [null, null];
 
     if (!p1 || !p2 || !p3 || !p4) {
       statusBanner.className = 'rule-status-banner is-warn';
       statusBanner.textContent =
         keptWinningDuo && p1 && p2
-          ? `🏆 ${teamNameVal1OrDefault()} mantida! Selecione os 2 adversários na Dupla B e digite o placar.`
-          : 'Selecione os 4 jogadores (2 em cada dupla) e digite o placar.';
+          ? `🏆 ${teamNameVal1OrDefault()} mantida! Selecione os 2 adversários na Dupla B e marque no + / −.`
+          : 'Selecione os 4 jogadores (2 em cada dupla) e marque os pontos no + / − ou digite.';
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -273,7 +238,7 @@ export function openDoublesMatchModal({
 
     if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
-      statusBanner.textContent = `Digite os pontos de cada dupla (até ${currentSettings.pointsToWin} pontos).`;
+      statusBanner.textContent = `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin} pts).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -432,13 +397,17 @@ export function openDoublesMatchModal({
     });
   }
 
+  scoreCtrl = wireLiveScoreBoard({
+    modalRoot,
+    prefix: 'd',
+    initialScore1: score1Raw,
+    initialScore2: score2Raw,
+    onChange: () => syncStatusBanner(),
+  });
+
   modalRoot.querySelector('#swap-doubles-btn').addEventListener('click', () => {
     slots = [slots[2], slots[3], slots[0], slots[1]];
-    const tmpS = score1Raw;
-    score1Raw = score2Raw;
-    score2Raw = tmpS;
-    scoreInput1.value = score1Raw;
-    scoreInput2.value = score2Raw;
+    scoreCtrl.swapScores();
     const tmpN = teamNameInput1.value;
     teamNameInput1.value = teamNameInput2.value;
     teamNameInput2.value = tmpN;
@@ -459,21 +428,11 @@ export function openDoublesMatchModal({
     syncStatusBanner();
   });
 
-  scoreInput1.addEventListener('input', () => {
-    score1Raw = scoreInput1.value;
-    syncStatusBanner();
-  });
-  scoreInput2.addEventListener('input', () => {
-    score2Raw = scoreInput2.value;
-    syncStatusBanner();
-  });
-
   modalRoot.querySelector('#cancel-doubles-btn').addEventListener('click', close);
 
   formEl.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const s1 = parseScore(score1Raw);
-    const s2 = parseScore(score2Raw);
+    const [s1, s2] = scoreCtrl.getScores();
     if (slots.some((id) => !id) || s1 === null || s2 === null) return;
 
     const rawT1Name = teamNameInput1 ? teamNameInput1.value.trim() : '';
