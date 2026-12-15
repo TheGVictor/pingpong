@@ -1653,6 +1653,30 @@ export function createSupabaseStore({ url, key }) {
     return { importedPlayers, importedMatches };
   }
 
+  async function getClaimedPlayerIds() {
+    const [linksMap, legacyRows] = await Promise.all([
+      readSettingsJson('auth_player_links', {}),
+      restRequest('/settings?key=like.auth_user%3A*&select=value').catch(() => []),
+    ]);
+    const claimed = new Set();
+    if (linksMap && typeof linksMap === 'object' && !Array.isArray(linksMap)) {
+      for (const pid of Object.keys(linksMap)) {
+        const num = Number(pid);
+        if (Number.isFinite(num) && num > 0) claimed.add(num);
+      }
+    }
+    if (Array.isArray(legacyRows)) {
+      for (const row of legacyRows) {
+        const val = row?.value;
+        if (val && typeof val === 'object') {
+          const num = Number(val.linkedPlayerId);
+          if (Number.isFinite(num) && num > 0) claimed.add(num);
+        }
+      }
+    }
+    return [...claimed];
+  }
+
   async function getUserByEmail(email) {
     const cleanEmail = String(email ?? '').trim().toLowerCase();
     if (!cleanEmail) return null;
@@ -1664,6 +1688,7 @@ export function createSupabaseStore({ url, key }) {
 
   async function upsertUser(userData, prevEmail = null) {
     const cleanEmail = String(userData.email || '').trim().toLowerCase();
+    const prevEmailClean = prevEmail ? String(prevEmail).trim().toLowerCase() : '';
     const now = new Date().toISOString();
     const nextUser = {
       id: userData.id || `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1676,22 +1701,49 @@ export function createSupabaseStore({ url, key }) {
       updatedAt: now,
     };
 
-    await restRequest('/settings?on_conflict=key', {
-      method: 'POST',
-      prefer: 'resolution=merge-duplicates,return=minimal',
-      body: {
-        key: `auth_user:${cleanEmail}`,
-        value: nextUser,
-        updated_at: now,
-      },
-    });
+    const [linksMap] = await Promise.all([
+      readSettingsJson('auth_player_links', {}),
+      restRequest('/settings?on_conflict=key', {
+        method: 'POST',
+        prefer: 'resolution=merge-duplicates,return=minimal',
+        body: {
+          key: `auth_user:${cleanEmail}`,
+          value: nextUser,
+          updated_at: now,
+        },
+      }),
+    ]);
 
-    if (prevEmail && String(prevEmail).trim().toLowerCase() !== cleanEmail) {
-      await restRequest(
-        `/settings?key=eq.${encodeURIComponent(`auth_user:${String(prevEmail).trim().toLowerCase()}`)}`,
-        { method: 'DELETE' },
-      ).catch(() => {});
+    const nextLinks =
+      linksMap && typeof linksMap === 'object' && !Array.isArray(linksMap) ? { ...linksMap } : {};
+    let linksChanged = false;
+    for (const [pid, info] of Object.entries(nextLinks)) {
+      const ownedByUser =
+        String(info?.userId) === String(nextUser.id) ||
+        info?.email === cleanEmail ||
+        (prevEmailClean && info?.email === prevEmailClean);
+      if (ownedByUser && Number(pid) !== Number(nextUser.linkedPlayerId || 0)) {
+        delete nextLinks[pid];
+        linksChanged = true;
+      }
     }
+    if (nextUser.linkedPlayerId) {
+      const pidKey = String(nextUser.linkedPlayerId);
+      const cur = nextLinks[pidKey];
+      if (!cur || String(cur.userId) !== String(nextUser.id) || cur.email !== cleanEmail) {
+        nextLinks[pidKey] = { userId: nextUser.id, email: cleanEmail };
+        linksChanged = true;
+      }
+    }
+
+    await Promise.all([
+      linksChanged ? writeSettingsJson('auth_player_links', nextLinks).catch(() => {}) : null,
+      prevEmailClean && prevEmailClean !== cleanEmail
+        ? restRequest(`/settings?key=eq.${encodeURIComponent(`auth_user:${prevEmailClean}`)}`, {
+            method: 'DELETE',
+          }).catch(() => {})
+        : null,
+    ]);
 
     return nextUser;
   }
@@ -1730,6 +1782,7 @@ export function createSupabaseStore({ url, key }) {
     deleteChallenge,
     betOnChallenge,
     importSnapshot,
+    getClaimedPlayerIds,
     getUserByEmail,
     upsertUser,
   };

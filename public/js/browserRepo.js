@@ -1,4 +1,9 @@
-import { buildChampionshipSnapshot, normalizeName, sanitizePhotoUrl } from './domain.js';
+import {
+  buildChampionshipSnapshot,
+  findMatchingPlayerForName,
+  normalizeName,
+  sanitizePhotoUrl,
+} from './domain.js';
 import { createJsonStateStore } from './jsonStore.js';
 
 const STORAGE_KEY = 'pingpong:championship:v1';
@@ -147,13 +152,11 @@ export function createBrowserStore() {
       throw err;
     }
 
-    const players = await repo.listPlayers();
-    const first = cleanName.toLocaleLowerCase('pt-BR').split(' ')[0];
-    const matched =
-      players.find((p) => p.name.toLocaleLowerCase('pt-BR') === cleanName.toLocaleLowerCase('pt-BR')) ||
-      (players.filter((p) => p.name.toLocaleLowerCase('pt-BR').split(' ')[0] === first).length === 1
-        ? players.find((p) => p.name.toLocaleLowerCase('pt-BR').split(' ')[0] === first)
-        : null);
+    const [players, claimedIds] = await Promise.all([
+      repo.listPlayers(),
+      typeof repo.getClaimedPlayerIds === 'function' ? repo.getClaimedPlayerIds() : [],
+    ]);
+    const matched = findMatchingPlayerForName(cleanName, players, claimedIds);
 
     const created = await repo.upsertUser({
       name: cleanName,
@@ -248,16 +251,26 @@ export function createBrowserStore() {
     );
     setSavedEmail(updated.email);
 
+    let playerSyncError = '';
     if (updated.linkedPlayerId && payload.syncPlayerProfile !== false) {
       const patch = {};
       if (payload.photoUrl !== undefined) patch.photoUrl = nextPhoto;
       if (payload.name !== undefined) patch.name = nextName;
       if (Object.keys(patch).length > 0) {
-        await repo.updatePlayer(updated.linkedPlayerId, patch).catch(() => {});
+        const resPlayer = await repo.updatePlayer(updated.linkedPlayerId, patch).catch((err) => ({
+          error: err?.message || '',
+        }));
+        if (resPlayer?.error) {
+          playerSyncError = resPlayer.error;
+        }
       }
     }
 
-    return { user: sanitizeUser(updated), state: await buildState() };
+    return {
+      user: sanitizeUser(updated),
+      ...(playerSyncError ? { playerSyncError } : {}),
+      state: await buildState(),
+    };
   }
 
   async function logout() {

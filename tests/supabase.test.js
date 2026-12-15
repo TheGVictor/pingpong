@@ -706,6 +706,16 @@ test('Supabase store supports challenge accept/decline and +5/-1 scoring even on
     assert.equal(resolvedC2.status, 'completed');
     assert.equal(resolvedC2.acceptanceStatus, 'accepted');
     assert.equal(resolvedC2.matchId, mRes.match.id);
+
+    // Claimed player IDs are tracked across upsertUser for Supabase duplicate-name protection
+    await store.upsertUser({
+      id: 'u_bruno_grun',
+      name: 'Bruno Grun',
+      email: 'bruno.grun@supabase.test',
+      linkedPlayerId: 6,
+    });
+    const claimedIds = await store.getClaimedPlayerIds();
+    assert.equal(claimedIds.includes(6), true);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }

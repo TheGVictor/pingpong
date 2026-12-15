@@ -205,22 +205,34 @@ export function sanitizeUserForClient(user) {
   };
 }
 
-export function findMatchingPlayerForName(name, players = []) {
+export function findMatchingPlayerForName(name, players = [], claimedPlayerIds = []) {
   const clean = normalizeName(name).toLocaleLowerCase('pt-BR');
   if (!clean) return null;
 
-  const exact = players.find((p) => normalizeName(p.name).toLocaleLowerCase('pt-BR') === clean);
+  const claimedSet =
+    claimedPlayerIds instanceof Set
+      ? claimedPlayerIds
+      : new Set((Array.isArray(claimedPlayerIds) ? claimedPlayerIds : []).map(Number));
+  const unclaimed = players.filter((p) => !claimedSet.has(Number(p.id)));
+  if (unclaimed.length === 0) return null;
+
+  const exact = unclaimed.find((p) => normalizeName(p.name).toLocaleLowerCase('pt-BR') === clean);
   if (exact) return exact;
 
-  const nickExact = players.find(
+  const nickExact = unclaimed.find(
     (p) => p.nickname && normalizeName(p.nickname).toLocaleLowerCase('pt-BR') === clean,
   );
   if (nickExact) return nickExact;
 
-  const inputFirst = clean.split(' ')[0];
+  const inputParts = clean.split(' ');
+  // Only match by first name when the user entered a single name without a surname
+  // AND exactly one unclaimed player matches that first name.
+  if (inputParts.length !== 1) return null;
+
+  const inputFirst = inputParts[0];
   if (!inputFirst || inputFirst.length < 3) return null;
 
-  const firstMatches = players.filter(
+  const firstMatches = unclaimed.filter(
     (p) => normalizeName(p.name).toLocaleLowerCase('pt-BR').split(' ')[0] === inputFirst,
   );
   return firstMatches.length === 1 ? firstMatches[0] : null;

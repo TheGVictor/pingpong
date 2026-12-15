@@ -397,7 +397,11 @@ export function openMyProfileModal({
       });
       close();
       onUserUpdated?.(res);
-      onToast?.('Perfil atualizado!');
+      if (res?.playerSyncError) {
+        onToast?.(res.playerSyncError, true);
+      } else {
+        onToast?.('Perfil atualizado!');
+      }
     } catch (error) {
       errBox.textContent = error.message;
       errBox.style.display = 'block';

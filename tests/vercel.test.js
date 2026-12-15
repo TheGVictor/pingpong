@@ -212,6 +212,18 @@ test('browserRepo seeds 7 players and runs full CRUD offline via localStorage', 
     const auth = await browserRepo.enterAuth({ name: 'Harlen', email: 'harlen@local.test' });
     assert.equal(auth.user.name, 'Harlen');
 
+    // Second Bruno with surname must not match Bruno Grun offline either
+    const bruno2 = await browserRepo.enterAuth({ name: 'Bruno Silva', email: 'bruno2@local.test' });
+    assert.equal(bruno2.user.linkedPlayerId, null);
+
+    // After Harlen is logged in, switch to Bruno Grun then verify a plain "Bruno" cannot hijack claimed Bruno Grun
+    const brunoGrunPlayer = initial.players.find((p) => p.name === 'Bruno Grun');
+    const bruno1 = await browserRepo.enterAuth({ name: 'Bruno Grun', email: 'bruno1@local.test' });
+    assert.equal(bruno1.user.linkedPlayerId, brunoGrunPlayer.id);
+    const bruno3 = await browserRepo.enterAuth({ name: 'Bruno', email: 'bruno3@local.test' });
+    assert.equal(bruno3.user.linkedPlayerId, null);
+    await browserRepo.enterAuth({ name: 'Harlen', email: 'harlen@local.test' });
+
     const [p1, p2] = initial.players;
     const afterMatch = await browserRepo.createMatch({
       player1Id: p1.id,

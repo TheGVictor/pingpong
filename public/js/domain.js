@@ -1357,3 +1357,30 @@ export function buildChampionshipSnapshot({
     challenges: enrichedChallenges,
   };
 }
+
+export function findMatchingPlayerForName(name, players = [], claimedPlayerIds = []) {
+  const clean = toNameKey(name);
+  if (!clean) return null;
+
+  const claimedSet =
+    claimedPlayerIds instanceof Set
+      ? claimedPlayerIds
+      : new Set((Array.isArray(claimedPlayerIds) ? claimedPlayerIds : []).map(Number));
+  const unclaimed = players.filter((p) => !claimedSet.has(Number(p.id)));
+  if (unclaimed.length === 0) return null;
+
+  const exact = unclaimed.find((p) => toNameKey(p.name) === clean);
+  if (exact) return exact;
+
+  const nickExact = unclaimed.find((p) => p.nickname && toNameKey(p.nickname) === clean);
+  if (nickExact) return nickExact;
+
+  const inputParts = clean.split(' ');
+  if (inputParts.length !== 1) return null;
+
+  const inputFirst = inputParts[0];
+  if (!inputFirst || inputFirst.length < 3) return null;
+
+  const firstMatches = unclaimed.filter((p) => toNameKey(p.name).split(' ')[0] === inputFirst);
+  return firstMatches.length === 1 ? firstMatches[0] : null;
+}

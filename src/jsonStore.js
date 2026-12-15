@@ -851,6 +851,13 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       return { importedPlayers: cleanPlayers.length, importedMatches: cleanMatches.length };
     },
 
+    async getClaimedPlayerIds() {
+      const doc = await ensureDoc();
+      return doc.users
+        .map((u) => Number(u.linkedPlayerId))
+        .filter((id) => Number.isFinite(id) && id > 0);
+    },
+
     async getUserByEmail(email) {
       const target = String(email ?? '').trim().toLowerCase();
       if (!target) return null;

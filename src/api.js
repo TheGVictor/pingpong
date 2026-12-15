@@ -451,8 +451,15 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
 
-      const players = await db.listPlayers();
-      const matchedPlayer = findMatchingPlayerForName(cleanName, players);
+      const [players, claimedIds] = await Promise.all([
+        db.listPlayers(),
+        typeof db.getClaimedPlayerIds === 'function'
+          ? Promise.resolve()
+              .then(() => db.getClaimedPlayerIds())
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      const matchedPlayer = findMatchingPlayerForName(cleanName, players, claimedIds);
       const created = await db.upsertUser({
         name: cleanName,
         email: cleanEmail,
@@ -575,6 +582,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       );
 
       let syncedPlayerUpdated = false;
+      let playerSyncError = '';
       if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
         const playerPatch = {};
         if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
@@ -586,6 +594,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           });
           if (!resPlayer.error) {
             syncedPlayerUpdated = true;
+          } else {
+            playerSyncError = resPlayer.error;
           }
         }
       }
@@ -616,6 +626,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         {
           user: sanitizeUserForClient(updatedUser),
           token,
+          ...(playerSyncError ? { playerSyncError } : {}),
           state: await buildStatePayload(db, options),
         },
         { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },

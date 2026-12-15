@@ -620,3 +620,54 @@ test('supports gzip compression and ETag 304 validation on API state and static 
     await ctx.close();
   }
 });
+
+test('prevents second Bruno from conflicting with or hijacking existing Bruno Grun on signup', async () => {
+  const ctx = await startTestServer();
+  try {
+    const initial = await apiFetch(ctx.baseUrl, '/api/state');
+    const brunoGrun = initial.body.players.find((p) => p.name === 'Bruno Grun');
+    assert.ok(brunoGrun);
+
+    // 1. Another Bruno with a different surname must NOT match Bruno Grun
+    const secondBruno = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bruno Silva', email: 'bruno.silva@test.local' }),
+    });
+    assert.equal(secondBruno.status, 201);
+    assert.equal(secondBruno.body.user.linkedPlayerId, null);
+
+    // 2. Real Bruno Grun signing up later still matches his unclaimed player card
+    const realBruno = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bruno Grun', email: 'bruno.grun@test.local' }),
+    });
+    assert.equal(realBruno.status, 201);
+    assert.equal(realBruno.body.user.linkedPlayerId, brunoGrun.id);
+
+    // 3. A third user typing just "Bruno" after Bruno Grun was already claimed gets linkedPlayerId: null
+    const thirdBruno = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bruno', email: 'bruno.terceiro@test.local' }),
+    });
+    assert.equal(thirdBruno.status, 201);
+    assert.equal(thirdBruno.body.user.linkedPlayerId, null);
+
+    // Bruno Silva creating his own player card works cleanly without overwriting Bruno Grun
+    const addPlayer = await apiFetch(ctx.baseUrl, '/api/players', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secondBruno.body.token}` },
+      body: JSON.stringify({ name: 'Bruno Silva' }),
+    });
+    assert.equal(addPlayer.status, 201);
+    assert.equal(
+      addPlayer.body.state.players.some((p) => p.id === brunoGrun.id && p.name === 'Bruno Grun'),
+      true,
+    );
+    assert.equal(
+      addPlayer.body.state.players.some((p) => p.name === 'Bruno Silva'),
+      true,
+    );
+  } finally {
+    await ctx.close();
+  }
+});

@@ -270,6 +270,9 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   const stmtGetUserByEmail = db.prepare(
     'SELECT id, name, email, password_hash, linked_player_id, photo_url, created_at, updated_at FROM users WHERE email = ?',
   );
+  const stmtListClaimedPlayerIds = db.prepare(
+    'SELECT DISTINCT linked_player_id AS player_id FROM users WHERE linked_player_id IS NOT NULL',
+  );
 
   function getSetting(key) {
     const row = stmtGetSetting.get(key);
@@ -1186,6 +1189,13 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return { importedPlayers, importedMatches };
   }
 
+  function getClaimedPlayerIds() {
+    return stmtListClaimedPlayerIds
+      .all()
+      .map((row) => Number(row.player_id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+  }
+
   function getUserByEmail(email) {
     const cleanEmail = String(email ?? '').trim().toLowerCase();
     if (!cleanEmail) return null;
@@ -1273,6 +1283,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     deleteChallenge,
     betOnChallenge,
     importSnapshot,
+    getClaimedPlayerIds,
     getUserByEmail,
     upsertUser,
     close,
