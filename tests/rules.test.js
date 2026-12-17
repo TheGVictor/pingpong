@@ -266,7 +266,7 @@ test('RESENHA_PACK provides 30+ unique phrases, new dynamic situations trigger, 
     generateDoublesFacts,
   } = await import('../public/js/facts.js');
 
-  assert.equal(RESENHA_PACK.length >= 30, true);
+  assert.equal(RESENHA_PACK.length >= 50, true);
   assert.equal(new Set(RESENHA_PACK.map((item) => item.key)).size, RESENHA_PACK.length);
 
   const players = SEED_PLAYERS.slice(0, 5).map((p, idx) => ({
@@ -1153,4 +1153,74 @@ test('solo and doubles modals support live + / - real-time score stepper, reset,
     if (prevWin === undefined) delete globalThis.window;
     else globalThis.window = prevWin;
   }
+});
+
+test('setFormLoading locks inputs with loading shimmer/spinner and cleanly restores prior states on failure', async () => {
+  const { setFormLoading } = await import('../public/js/components/modalHost.js');
+
+  const makeMockEl = (tag, { disabled = false, innerHTML = '' } = {}) => {
+    const classes = new Set();
+    const attrs = new Map();
+    return {
+      tag,
+      disabled,
+      innerHTML,
+      textContent: innerHTML,
+      dataset: {},
+      classList: {
+        add: (...names) => names.forEach((n) => classes.add(n)),
+        remove: (...names) => names.forEach((n) => classes.delete(n)),
+        has: (name) => classes.has(name),
+      },
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      _classes: classes,
+    };
+  };
+
+  const inputEl = makeMockEl('input');
+  const selectEl = makeMockEl('select');
+  const preDisabledBtn = makeMockEl('button', { disabled: true, innerHTML: 'Blocked' });
+  const saveBtn = makeMockEl('button', { disabled: false, innerHTML: 'Salvar Placar' });
+
+  const formClasses = new Set();
+  const formAttrs = new Map();
+  const formEl = {
+    classList: {
+      add: (...names) => names.forEach((n) => formClasses.add(n)),
+      remove: (...names) => names.forEach((n) => formClasses.delete(n)),
+      has: (n) => formClasses.has(n),
+    },
+    setAttribute: (k, v) => formAttrs.set(k, v),
+    removeAttribute: (k) => formAttrs.delete(k),
+    getAttribute: (k) => formAttrs.get(k) ?? null,
+    querySelectorAll: (sel) => {
+      if (sel.includes('button')) return [inputEl, selectEl, preDisabledBtn, saveBtn];
+      return [inputEl, selectEl];
+    },
+  };
+
+  setFormLoading(formEl, true, { button: saveBtn, loadingText: 'Salvando…' });
+  assert.equal(formEl.classList.has('is-loading'), true);
+  assert.equal(formEl.getAttribute('aria-busy'), 'true');
+  assert.equal(inputEl.disabled, true);
+  assert.equal(selectEl.disabled, true);
+  assert.equal(inputEl.classList.has('is-input-loading'), true);
+  assert.equal(selectEl.classList.has('is-input-loading'), true);
+  assert.equal(saveBtn.disabled, true);
+  assert.equal(saveBtn.classList.has('is-btn-loading'), true);
+  assert.match(saveBtn.innerHTML, /btn-spinner/);
+  assert.match(saveBtn.innerHTML, /Salvando…/);
+
+  setFormLoading(formEl, false, { button: saveBtn });
+  assert.equal(formEl.classList.has('is-loading'), false);
+  assert.equal(formEl.getAttribute('aria-busy'), null);
+  assert.equal(inputEl.disabled, false);
+  assert.equal(selectEl.disabled, false);
+  assert.equal(preDisabledBtn.disabled, true);
+  assert.equal(inputEl.classList.has('is-input-loading'), false);
+  assert.equal(saveBtn.disabled, false);
+  assert.equal(saveBtn.classList.has('is-btn-loading'), false);
+  assert.equal(saveBtn.innerHTML, 'Salvar Placar');
 });

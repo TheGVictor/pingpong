@@ -77,6 +77,21 @@ export function signSessionToken({ userId, email }, env = process.env, storeSecr
   return `${encoded}.${sig}`;
 }
 
+export function extractUnverifiedEmailFromToken(token) {
+  const raw = String(token ?? '').trim();
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return '';
+  try {
+    const parsed = JSON.parse(Buffer.from(raw.slice(0, dotIdx), 'base64url').toString('utf-8'));
+    if (!parsed || !parsed.email || !parsed.exp || Date.now() > Number(parsed.exp)) {
+      return '';
+    }
+    return normalizeEmail(parsed.email);
+  } catch {
+    return '';
+  }
+}
+
 export function verifySessionToken(token, env = process.env, storeSecret = '') {
   const raw = String(token ?? '').trim();
   const dotIdx = raw.indexOf('.');

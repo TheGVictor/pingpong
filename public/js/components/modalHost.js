@@ -91,3 +91,74 @@ export function createModalHost(
 
   return { close };
 }
+
+/**
+ * Toggle unified visual loading feedback across a form/container, its inputs, and its active button.
+ */
+export function setFormLoading(
+  containerEl,
+  isLoading,
+  { button = null, loadingText = 'Salvando…' } = {},
+) {
+  if (!containerEl) return;
+
+  const controls =
+    typeof containerEl.querySelectorAll === 'function'
+      ? Array.from(containerEl.querySelectorAll('input, select, textarea, button'))
+      : [];
+  const visualInputs =
+    typeof containerEl.querySelectorAll === 'function'
+      ? Array.from(
+          containerEl.querySelectorAll(
+            '.input, .duel-slot, .live-score-box, .live-score-input, .doubles-team-name-input, select, textarea',
+          ),
+        )
+      : [];
+
+  if (isLoading) {
+    containerEl.classList?.add('is-loading');
+    containerEl.setAttribute?.('aria-busy', 'true');
+
+    for (const el of controls) {
+      el.dataset = el.dataset || {};
+      if (el.disabled) el.dataset.wasDisabled = '1';
+      else delete el.dataset.wasDisabled;
+      el.disabled = true;
+    }
+    for (const el of visualInputs) {
+      el.classList?.add('is-input-loading');
+    }
+
+    if (button) {
+      button.dataset = button.dataset || {};
+      if (button.dataset.prevHtml === undefined) {
+        button.dataset.prevHtml = button.innerHTML ?? button.textContent ?? '';
+      }
+      button.disabled = true;
+      button.classList?.add('is-btn-loading');
+      button.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(loadingText)}</span>`;
+    }
+    return;
+  }
+
+  containerEl.classList?.remove('is-loading');
+  containerEl.removeAttribute?.('aria-busy');
+
+  for (const el of controls) {
+    el.dataset = el.dataset || {};
+    el.disabled = Boolean(el.dataset.wasDisabled);
+    delete el.dataset.wasDisabled;
+  }
+  for (const el of visualInputs) {
+    el.classList?.remove('is-input-loading');
+  }
+
+  if (button) {
+    button.classList?.remove('is-btn-loading');
+    button.dataset = button.dataset || {};
+    if (button.dataset.prevHtml !== undefined) {
+      button.innerHTML = button.dataset.prevHtml;
+      delete button.dataset.prevHtml;
+    }
+  }
+}

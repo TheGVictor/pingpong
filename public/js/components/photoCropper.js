@@ -4,10 +4,10 @@ import {
   getFirstName,
   renderAvatar,
 } from '../format.js';
-import { createModalHost } from './modalHost.js';
+import { createModalHost, setFormLoading } from './modalHost.js';
 
 const CROP_VIEW_SIZE = 260;
-const EXPORT_SIZE = 280;
+const EXPORT_SIZE = 220;
 const MAX_SOURCE_SIDE = 1200;
 
 function loadImageElement(source) {
@@ -300,9 +300,7 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
   const saveBtn = modalRoot.querySelector('#crop-save-btn');
   saveBtn.addEventListener('click', async () => {
     if (saveBtn.disabled) return;
-    saveBtn.disabled = true;
-    const prevText = saveBtn.textContent;
-    saveBtn.textContent = 'Salvando...';
+    setFormLoading(modalRoot, true, { button: saveBtn, loadingText: 'Salvando…' });
     try {
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = EXPORT_SIZE;
@@ -310,9 +308,9 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
       const exportCtx = exportCanvas.getContext('2d');
       renderImageToCanvas(exportCtx, EXPORT_SIZE, false);
 
-      let dataUrl = exportCanvas.toDataURL('image/jpeg', 0.86);
-      if (dataUrl.length > 240000) {
-        dataUrl = exportCanvas.toDataURL('image/jpeg', 0.72);
+      let dataUrl = exportCanvas.toDataURL('image/jpeg', 0.78);
+      if (dataUrl.length > 95000) {
+        dataUrl = exportCanvas.toDataURL('image/jpeg', 0.62);
       }
 
       await onConfirm?.(dataUrl);
@@ -322,8 +320,7 @@ export async function openPhotoCropModal({ modalRoot, source, onConfirm, onToast
         'Não foi possível exportar o recorte dessa URL externa. Escolha uma foto do aparelho.',
         true,
       );
-      saveBtn.disabled = false;
-      saveBtn.textContent = prevText;
+      setFormLoading(modalRoot, false, { button: saveBtn });
     }
   });
 

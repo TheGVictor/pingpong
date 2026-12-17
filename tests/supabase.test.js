@@ -807,7 +807,7 @@ test('Supabase save mutations use batched queries and revision-verified fast cac
     assert.equal(m2.status, 201);
     assert.equal(m2.json().state.matches.length, 2);
     assert.equal(m2.json().state.standings.find((s) => s.playerId === p1.id).played, 2);
-    assert.ok(m2HttpCalls <= 7, `expected warm save <= 7 HTTP calls, got ${m2HttpCalls}`);
+    assert.ok(m2HttpCalls <= 6, `expected warm save <= 6 HTTP calls, got ${m2HttpCalls}`);
 
     // External update on Supabase (e.g. another admin container bumped state_revision) invalidates fast cache automatically
     await fetch(`http://127.0.0.1:${port}/rest/v1/players`, {

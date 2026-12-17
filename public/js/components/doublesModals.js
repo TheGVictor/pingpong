@@ -18,7 +18,7 @@ import {
   getShortName,
   renderAvatar,
 } from '../format.js';
-import { createModalHost } from './modalHost.js';
+import { createModalHost, setFormLoading } from './modalHost.js';
 import { renderLiveScoreBoard, wireLiveScoreBoard } from './liveScoreBoard.js';
 
 function toLocalDateTimeValue(iso) {
@@ -283,16 +283,20 @@ export function openDoublesMatchModal({
         <span>${escapeHtml(check.message)}</span>
         <button type="button" id="dtoggle-rule-inline-btn" class="btn btn-sm btn-primary">${escapeHtml(btnText)}</button>
       `;
-      statusBanner.querySelector('#dtoggle-rule-inline-btn').addEventListener('click', async () => {
+      statusBanner.querySelector('#dtoggle-rule-inline-btn').addEventListener('click', async (btnEvent) => {
+        const toggleBtn = btnEvent.currentTarget;
+        setFormLoading(formEl, true, { button: toggleBtn, loadingText: 'Aplicando…' });
         try {
           const res = await api.updateSettings({ winByTwo: nextWinByTwo });
           currentSettings = res.settings;
+          setFormLoading(formEl, false, { button: toggleBtn });
           onSuccess(res.state);
           onToast(
             nextWinByTwo ? 'Regra alterada para Vai a 2.' : 'Regra alterada para placar direto.',
           );
           syncLabelsAndStatus();
         } catch (err) {
+          setFormLoading(formEl, false, { button: toggleBtn });
           onToast(err.message, true);
         }
       });
@@ -453,8 +457,7 @@ export function openDoublesMatchModal({
       ...(rawT2Name !== existingT2Name ? { team2Name: rawT2Name } : {}),
     };
 
-    saveBtn.disabled = true;
-    saveBtn.textContent = 'Salvando…';
+    setFormLoading(formEl, true, { button: saveBtn, loadingText: 'Salvando…' });
     try {
       const res = match
         ? await api.updateDoublesMatch(match.id, payload)
@@ -463,6 +466,7 @@ export function openDoublesMatchModal({
       onSuccess(res.state);
       onToast(match ? 'Partida de duplas atualizada!' : 'Placar de duplas salvo!');
     } catch (error) {
+      setFormLoading(formEl, false, { button: saveBtn });
       onToast(error.message, true);
       syncStatusBanner();
     }
@@ -498,13 +502,16 @@ export function openConfirmDeleteDoublesMatchModal({
   );
 
   modalRoot.querySelector('#cancel-del-dmatch').addEventListener('click', close);
-  modalRoot.querySelector('#confirm-del-dmatch').addEventListener('click', async () => {
+  modalRoot.querySelector('#confirm-del-dmatch').addEventListener('click', async (event) => {
+    const delBtn = event.currentTarget;
+    setFormLoading(modalRoot, true, { button: delBtn, loadingText: 'Excluindo…' });
     try {
       const res = await api.deleteDoublesMatch(match.id);
       close();
       onSuccess(res.state);
       onToast('Partida de duplas removida.');
     } catch (error) {
+      setFormLoading(modalRoot, false, { button: delBtn });
       onToast(error.message, true);
     }
   });

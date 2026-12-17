@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { compareNamesPt } from '../domain.js';
 import { escapeHtml, getFirstName, renderAvatar } from '../format.js';
-import { createModalHost } from './modalHost.js';
+import { createModalHost, setFormLoading } from './modalHost.js';
 import { openPhotoCropModal } from './photoCropper.js';
 
 /**
@@ -91,7 +91,7 @@ export function openAuthEntryModal({ modalRoot, onSuccess, onToast }) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     errBox.style.display = 'none';
-    submitBtn.disabled = true;
+    setFormLoading(form, true, { button: submitBtn, loadingText: 'Entrando…' });
 
     try {
       const res = await api.enterAuth({
@@ -104,9 +104,9 @@ export function openAuthEntryModal({ modalRoot, onSuccess, onToast }) {
       const first = getFirstName(res.user?.name) || 'jogador';
       onToast?.(res.isNew ? `Bem-vindo, ${first}!` : `Olá de volta, ${first}!`);
     } catch (error) {
+      setFormLoading(form, false, { button: submitBtn });
       errBox.textContent = error.message;
       errBox.style.display = 'block';
-      submitBtn.disabled = false;
 
       if (error.requiresPassword) {
         passwordDetails.open = true;
@@ -384,7 +384,7 @@ export function openMyProfileModal({
       return;
     }
 
-    saveBtn.disabled = true;
+    setFormLoading(form, true, { button: saveBtn, loadingText: 'Salvando…' });
     try {
       const res = await api.updateProfile({
         name: nameInput.value.trim(),
@@ -405,7 +405,7 @@ export function openMyProfileModal({
     } catch (error) {
       errBox.textContent = error.message;
       errBox.style.display = 'block';
-      saveBtn.disabled = false;
+      setFormLoading(form, false, { button: saveBtn });
     }
   });
 }

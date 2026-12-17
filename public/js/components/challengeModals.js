@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { compareNamesPt } from '../domain.js';
 import { escapeHtml, getShortName, renderAvatar } from '../format.js';
-import { createModalHost } from './modalHost.js';
+import { createModalHost, setFormLoading } from './modalHost.js';
 
 export function openChallengeModal({
   modalRoot,
@@ -149,9 +149,8 @@ export function openChallengeModal({
 
   modalRoot.querySelector('#challenge-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    submitBtn.disabled = true;
-    const prevText = submitBtn.textContent;
-    submitBtn.textContent = 'Enviando…';
+    const chForm = event.currentTarget;
+    setFormLoading(chForm, true, { button: submitBtn, loadingText: 'Enviando…' });
     try {
       const message = modalRoot.querySelector('#ch-message').value.trim();
       const res = await api.createChallenge({ challengerId, challengedId, message });
@@ -161,9 +160,8 @@ export function openChallengeModal({
       const p2 = getPlayer(challengedId);
       onToast?.(`⚔️ Desafio lançado: ${getShortName(p1.name)} vs ${getShortName(p2.name)}!`);
     } catch (error) {
+      setFormLoading(chForm, false, { button: submitBtn });
       onToast?.(error.message, true);
-      submitBtn.disabled = false;
-      submitBtn.textContent = prevText;
     }
   });
 
@@ -247,9 +245,7 @@ export function openChallengeBetModal({
   modalRoot.querySelectorAll('[data-bet-winner]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const winnerId = Number(btn.dataset.betWinner);
-      modalRoot.querySelectorAll('[data-bet-winner]').forEach((b) => {
-        b.disabled = true;
-      });
+      setFormLoading(modalRoot, true, { button: btn, loadingText: 'Registrando…' });
       try {
         const res = await api.betOnChallenge(challenge.id, winnerId);
         close();
@@ -257,10 +253,8 @@ export function openChallengeBetModal({
         const chosenName = winnerId === c1.id ? c1.name : c2.name;
         onToast?.(`🎯 Palpite registrado em ${getShortName(chosenName)}!`);
       } catch (error) {
+        setFormLoading(modalRoot, false, { button: btn });
         onToast?.(error.message, true);
-        modalRoot.querySelectorAll('[data-bet-winner]').forEach((b) => {
-          b.disabled = false;
-        });
       }
     });
   });
@@ -336,31 +330,24 @@ export function openIncomingChallengeModal({
 
   const acceptBtn = modalRoot.querySelector('#incoming-accept-btn');
   const declineBtn = modalRoot.querySelector('#incoming-decline-btn');
-  const laterBtn = modalRoot.querySelector('#incoming-later-btn');
-
-  const setBusy = (busy) => {
-    acceptBtn.disabled = busy;
-    declineBtn.disabled = busy;
-    laterBtn.disabled = busy;
-  };
 
   acceptBtn.addEventListener('click', async () => {
-    setBusy(true);
+    setFormLoading(modalRoot, true, { button: acceptBtn, loadingText: 'Aceitando…' });
     try {
       await onAccept?.(challenge.id);
       close();
     } catch {
-      setBusy(false);
+      setFormLoading(modalRoot, false, { button: acceptBtn });
     }
   });
 
   declineBtn.addEventListener('click', async () => {
-    setBusy(true);
+    setFormLoading(modalRoot, true, { button: declineBtn, loadingText: 'Recusando…' });
     try {
       await onDecline?.(challenge.id);
       close();
     } catch {
-      setBusy(false);
+      setFormLoading(modalRoot, false, { button: declineBtn });
     }
   });
 

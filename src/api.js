@@ -3,6 +3,7 @@ import {
   buildSessionCookieHeader,
   clearAuthFailures,
   extractSessionToken,
+  extractUnverifiedEmailFromToken,
   findMatchingPlayerForName,
   getRateLimitStatus,
   hashPassword,
@@ -85,6 +86,9 @@ async function resolveAuthenticatedUser(req, db) {
   if (typeof db.getUserByEmail !== 'function') return null;
   const token = extractSessionToken(req);
   if (!token) return null;
+  if (typeof db.preloadAuthContext === 'function') {
+    await db.preloadAuthContext(extractUnverifiedEmailFromToken(token)).catch(() => {});
+  }
   const session = verifySessionToken(token, process.env, await getDbAuthSeed(db));
   if (!session?.email) return null;
   const user = await db.getUserByEmail(session.email);
@@ -377,11 +381,18 @@ export async function buildStatePayload(db, options = {}) {
   return entry.state;
 }
 
-function notifyMutationListeners(db, options, eventPayload) {
-  return Promise.allSettled([
+function notifyMutationListeners(db, options, eventPayload, { raceBroadcastMs = 0 } = {}) {
+  const broadcastPromise =
     typeof db.broadcastStateChange === 'function'
-      ? db.broadcastStateChange(eventPayload)
-      : Promise.resolve(),
+      ? Promise.resolve(db.broadcastStateChange(eventPayload)).catch(() => {})
+      : Promise.resolve();
+  const boundedBroadcast =
+    raceBroadcastMs > 0
+      ? Promise.race([broadcastPromise, new Promise((resolve) => setTimeout(resolve, raceBroadcastMs))])
+      : broadcastPromise;
+
+  return Promise.allSettled([
+    boundedBroadcast,
     typeof options.onMutation === 'function'
       ? Promise.resolve(options.onMutation(eventPayload))
       : Promise.resolve(),
@@ -405,11 +416,12 @@ async function sendMutationState(
   let state;
   if (fastEntry) {
     state = fastEntry.state;
-    await notifyMutationListeners(db, options, {
-      reason,
-      revision: state.revision,
-      actionAt,
-    });
+    await notifyMutationListeners(
+      db,
+      options,
+      { reason, revision: state.revision, actionAt },
+      { raceBroadcastMs: 140 },
+    );
   } else {
     invalidateStateCache(db);
     const knownRev =
@@ -420,17 +432,23 @@ async function sendMutationState(
     if (knownRev) {
       const [entry] = await Promise.all([
         getOrBuildStateEntry(db, options, { knownRevision: knownRev }),
-        notifyMutationListeners(db, options, { reason, revision: knownRev, actionAt }),
+        notifyMutationListeners(
+          db,
+          options,
+          { reason, revision: knownRev, actionAt },
+          { raceBroadcastMs: 140 },
+        ),
       ]);
       state = entry.state;
     } else {
       const entry = await getOrBuildStateEntry(db, options);
       state = entry.state;
-      await notifyMutationListeners(db, options, {
-        reason,
-        revision: state.revision,
-        actionAt,
-      });
+      await notifyMutationListeners(
+        db,
+        options,
+        { reason, revision: state.revision, actionAt },
+        { raceBroadcastMs: 140 },
+      );
     }
   }
 

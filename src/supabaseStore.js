@@ -232,8 +232,11 @@ export function createSupabaseStore({ url, key }) {
   let revCounter = 0;
   let lastRevision = '';
   let cachedAuthSecretSeed = '';
-  const USER_CACHE_TTL_MS = 15000;
+  const USER_CACHE_TTL_MS = 60000;
+  const READ_CACHE_TTL_MS = 20000;
   const userCacheByEmail = new Map();
+  let settingsCache = null;
+  let playersCache = null;
   const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
   const baseHeaders = configCheck.valid
     ? {
@@ -250,6 +253,31 @@ export function createSupabaseStore({ url, key }) {
       throw err;
     }
     return prefer ? { ...baseHeaders, Prefer: prefer } : baseHeaders;
+  }
+
+  async function preloadAuthContext(candidateEmail = '') {
+    const cleanEmail = String(candidateEmail ?? '').trim().toLowerCase();
+    const cachedUserEntry = cleanEmail ? userCacheByEmail.get(cleanEmail) : null;
+    const hasCachedUser = Boolean(cachedUserEntry && cachedUserEntry.expiresAt > Date.now());
+    const needSecret = !cachedAuthSecretSeed;
+    const needUser = Boolean(cleanEmail && !hasCachedUser);
+    if (!needSecret && !needUser) return;
+
+    const keys = [];
+    if (needSecret) keys.push('auth_secret');
+    if (needUser) keys.push(`auth_user:${cleanEmail}`);
+    const map = await readSettingsMap(keys);
+
+    if (typeof map.auth_secret === 'string' && map.auth_secret.length >= 32) {
+      cachedAuthSecretSeed = map.auth_secret;
+    }
+    if (needUser && map[`auth_user:${cleanEmail}`]) {
+      if (userCacheByEmail.size >= 200) userCacheByEmail.clear();
+      userCacheByEmail.set(cleanEmail, {
+        user: map[`auth_user:${cleanEmail}`],
+        expiresAt: Date.now() + USER_CACHE_TTL_MS,
+      });
+    }
   }
 
   async function getAuthSecretSeed() {
@@ -377,7 +405,7 @@ export function createSupabaseStore({ url, key }) {
       await fetch(`${cleanUrl}/realtime/v1/api/broadcast`, {
         method: 'POST',
         headers,
-        signal: AbortSignal.timeout(450),
+        signal: AbortSignal.timeout(220),
         body: JSON.stringify({
           messages: [
             {
@@ -393,14 +421,35 @@ export function createSupabaseStore({ url, key }) {
     }
   }
 
+  function setCachedSettings(val) {
+    settingsCache = { value: val, expiresAt: Date.now() + READ_CACHE_TTL_MS };
+    return val;
+  }
+
+  function getCachedSettings() {
+    return settingsCache && settingsCache.expiresAt > Date.now() ? settingsCache.value : null;
+  }
+
+  function setCachedPlayers(list) {
+    playersCache = { value: list, expiresAt: Date.now() + READ_CACHE_TTL_MS };
+    return list;
+  }
+
+  function getCachedPlayers() {
+    return playersCache && playersCache.expiresAt > Date.now() ? playersCache.value : null;
+  }
+
   async function getSettings() {
     const rows = await restRequest(
       '/settings?key=eq.championship_rules&select=value&limit=1',
     );
-    return normalizeSettingsValue(Array.isArray(rows) && rows.length > 0 ? rows[0].value : null);
+    return setCachedSettings(
+      normalizeSettingsValue(Array.isArray(rows) && rows.length > 0 ? rows[0].value : null),
+    );
   }
 
   async function updateSettings(patch) {
+    settingsCache = null;
     const sMap = await readSettingsMap(['championship_rules', 'state_revision']);
     const revBefore = formatDbRevision(sMap.state_revision);
     const current = normalizeSettingsValue(sMap.championship_rules);
@@ -421,6 +470,7 @@ export function createSupabaseStore({ url, key }) {
       }),
       touchRevision(),
     ]);
+    setCachedSettings(checked.settings);
 
     return {
       settings: checked.settings,
@@ -433,7 +483,7 @@ export function createSupabaseStore({ url, key }) {
     const rows = await restRequest(
       '/players?select=id,name,nickname,color,photo_url,active,created_at&order=id.asc',
     );
-    return (rows || []).map(mapPlayerRow);
+    return setCachedPlayers((rows || []).map(mapPlayerRow));
   }
 
   async function getPlayerById(id) {
@@ -458,6 +508,7 @@ export function createSupabaseStore({ url, key }) {
       listPlayers(),
       readSettingsMap(['state_revision']),
     ]);
+    playersCache = null;
     const revBefore = formatDbRevision(sMap.state_revision);
     const targetKey = toNameKey(cleanName);
     if (existing.some((p) => toNameKey(p.name) === targetKey)) {
@@ -534,6 +585,7 @@ export function createSupabaseStore({ url, key }) {
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
+    playersCache = null;
     const map = { ...history };
     const key = String(player.id);
     const list = Array.isArray(map[key]) ? [...map[key]] : [];
@@ -581,11 +633,13 @@ export function createSupabaseStore({ url, key }) {
         ...(patch.photoUrl ? ['player_photo_history'] : []),
       ]),
     ]);
+    playersCache = null;
     const revBefore = formatDbRevision(sMap.state_revision);
     const player = existing.find((p) => p.id === Number(id));
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
+    playersCache = null;
 
     const nextName = patch.name !== undefined ? normalizeName(patch.name) : player.name;
     if (!nextName || nextName.length < 2 || nextName.length > 50) {
@@ -681,6 +735,7 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function deletePlayer(id) {
+    playersCache = null;
     const numericId = Number(id);
     const [player, related] = await Promise.all([
       getPlayerById(id),
@@ -693,6 +748,7 @@ export function createSupabaseStore({ url, key }) {
     if (!player) {
       return { error: 'Jogador não encontrado.', status: 404 };
     }
+    playersCache = null;
 
     const removedMatches = Array.isArray(related) ? related.length : 0;
 
@@ -759,46 +815,116 @@ export function createSupabaseStore({ url, key }) {
   }) {
     const id1 = Number(player1Id);
     const id2 = Number(player2Id);
-    const canHaveChallenge = Number.isInteger(id1) && Number.isInteger(id2) && id1 > 0 && id2 > 0 && id1 !== id2;
-
-    const settingsKeys = [
-      'championship_rules',
-      'challenge_responses',
-      'challenges_store',
-      'state_revision',
-      ...(addedBy?.name ? ['match_attribution'] : []),
-    ];
-
-    const [sMap, players, openChallengeRows] = await Promise.all([
-      readSettingsMap(settingsKeys),
-      listPlayers(),
-      canHaveChallenge
-        ? restRequest(
-            `/challenges?status=eq.open&or=(and(challenger_id.eq.${id1},challenged_id.eq.${id2}),and(challenger_id.eq.${id2},challenged_id.eq.${id1}))&select=id,challenger_id,challenged_id,status`,
-          ).catch((error) => (isMissingRelationError(error) ? null : []))
-        : Promise.resolve([]),
-    ]);
-
-    const settings = normalizeSettingsValue(sMap.championship_rules);
-    const revBefore = formatDbRevision(sMap.state_revision);
-    const existingAttrMap = addedBy?.name ? normalizeObjectMap(sMap.match_attribution) : null;
-
-    const validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
-    if (!validation.valid) {
-      return { error: validation.message, code: validation.code, status: 400 };
-    }
-
-    const p1 = players.find((p) => p.id === id1);
-    const p2 = players.find((p) => p.id === id2);
-    if (!p1 || !p2) {
-      return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
-    }
-
     const normalizedPlayedAt = normalizePlayedAt(playedAt);
     if (!normalizedPlayedAt) {
       return { error: 'Data/hora da partida inválida.', status: 400 };
     }
+    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
+    const canHaveChallenge = Number.isInteger(id1) && Number.isInteger(id2) && id1 > 0 && id2 > 0 && id1 !== id2;
 
+    const warmSettings = getCachedSettings();
+    const warmPlayers = getCachedPlayers();
+    const warmValidation = warmSettings
+      ? validateMatchInput({ player1Id, player2Id, score1, score2, settings: warmSettings })
+      : null;
+    const warmP1 = warmPlayers ? warmPlayers.find((p) => p.id === id1) : null;
+    const warmP2 = warmPlayers ? warmPlayers.find((p) => p.id === id2) : null;
+    const canFastInsert = Boolean(warmSettings && warmValidation?.valid && warmP1 && warmP2);
+
+    const openChallengeQuery = canHaveChallenge
+      ? restRequest(
+          `/challenges?status=eq.open&or=(and(challenger_id.eq.${id1},challenged_id.eq.${id2}),and(challenger_id.eq.${id2},challenged_id.eq.${id1}))&select=id,challenger_id,challenged_id,status`,
+        ).catch((error) => (isMissingRelationError(error) ? null : []))
+      : Promise.resolve([]);
+
+    let sMap;
+    let openChallengeRows;
+    let inserted;
+    let validation = warmValidation;
+    let p1 = warmP1;
+    let p2 = warmP2;
+
+    if (canFastInsert) {
+      const fastSettingsKeys = [
+        'challenge_responses',
+        'challenges_store',
+        'state_revision',
+        ...(addedBy?.name ? ['match_attribution'] : []),
+      ];
+      let insertRows;
+      try {
+        [insertRows, sMap, openChallengeRows] = await Promise.all([
+          restRequest('/matches', {
+            method: 'POST',
+            prefer: 'return=representation',
+            body: {
+              player1_id: p1.id,
+              player2_id: p2.id,
+              score1: validation.score1,
+              score2: validation.score2,
+              notes: cleanNotes,
+              played_at: normalizedPlayedAt,
+            },
+          }),
+          readSettingsMap(fastSettingsKeys),
+          openChallengeQuery,
+        ]);
+        inserted = insertRows[0];
+      } catch (err) {
+        if (err.pgCode === '23503') {
+          playersCache = null;
+          return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+        }
+        throw err;
+      }
+    } else {
+      settingsCache = null;
+      playersCache = null;
+      const settingsKeys = [
+        'championship_rules',
+        'challenge_responses',
+        'challenges_store',
+        'state_revision',
+        ...(addedBy?.name ? ['match_attribution'] : []),
+      ];
+
+      const [loadedMap, loadedPlayers, loadedOpen] = await Promise.all([
+        readSettingsMap(settingsKeys),
+        listPlayers(),
+        openChallengeQuery,
+      ]);
+      sMap = loadedMap;
+      openChallengeRows = loadedOpen;
+
+      const settings = setCachedSettings(normalizeSettingsValue(sMap.championship_rules));
+      validation = validateMatchInput({ player1Id, player2Id, score1, score2, settings });
+      if (!validation.valid) {
+        return { error: validation.message, code: validation.code, status: 400 };
+      }
+
+      p1 = loadedPlayers.find((p) => p.id === id1);
+      p2 = loadedPlayers.find((p) => p.id === id2);
+      if (!p1 || !p2) {
+        return { error: 'Um ou ambos os jogadores não foram encontrados.', status: 404 };
+      }
+
+      const rows = await restRequest('/matches', {
+        method: 'POST',
+        prefer: 'return=representation',
+        body: {
+          player1_id: p1.id,
+          player2_id: p2.id,
+          score1: validation.score1,
+          score2: validation.score2,
+          notes: cleanNotes,
+          played_at: normalizedPlayedAt,
+        },
+      });
+      inserted = rows[0];
+    }
+
+    const revBefore = formatDbRevision(sMap.state_revision);
+    const existingAttrMap = addedBy?.name ? normalizeObjectMap(sMap.match_attribution) : null;
     const respMap = normalizeObjectMap(sMap.challenge_responses);
     const acceptedSqlIds = Array.isArray(openChallengeRows)
       ? openChallengeRows
@@ -814,6 +940,7 @@ export function createSupabaseStore({ url, key }) {
     let legacyStoreUpdated = null;
     const legacyResolvedIds = [];
     const now = new Date().toISOString();
+    const matchId = Number(inserted.id);
     if (openChallengeRows === null && Array.isArray(sMap.challenges_store) && sMap.challenges_store.length > 0) {
       const cloned = sMap.challenges_store.map((item) => ({ ...item }));
       for (const c of cloned) {
@@ -828,6 +955,7 @@ export function createSupabaseStore({ url, key }) {
         ) {
           c.status = 'completed';
           c.acceptanceStatus = 'accepted';
+          c.matchId = matchId;
           c.resolvedAt = now;
           legacyResolvedIds.push(Number(c.id));
         }
@@ -836,21 +964,6 @@ export function createSupabaseStore({ url, key }) {
         legacyStoreUpdated = cloned;
       }
     }
-
-    const rows = await restRequest('/matches', {
-      method: 'POST',
-      prefer: 'return=representation',
-      body: {
-        player1_id: p1.id,
-        player2_id: p2.id,
-        score1: validation.score1,
-        score2: validation.score2,
-        notes: String(notes ?? '').trim().slice(0, 120),
-        played_at: normalizedPlayedAt,
-      },
-    });
-    const inserted = rows[0];
-    const matchId = Number(inserted.id);
 
     let attrMap = null;
     if (addedBy?.name && existingAttrMap) {
@@ -861,14 +974,6 @@ export function createSupabaseStore({ url, key }) {
           name: normalizeName(addedBy.name),
         },
       };
-    }
-
-    if (legacyStoreUpdated) {
-      for (const c of legacyStoreUpdated) {
-        if (legacyResolvedIds.includes(Number(c.id))) {
-          c.matchId = matchId;
-        }
-      }
     }
 
     const [, , , nextRev] = await Promise.all([
@@ -1154,7 +1259,151 @@ export function createSupabaseStore({ url, key }) {
     playedAt,
     addedBy = null,
   }) {
+    const normalizedPlayedAt = normalizePlayedAt(playedAt);
+    if (!normalizedPlayedAt) {
+      return { error: 'Data/hora da partida inválida.', status: 400 };
+    }
+    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
     const wantsTeamNames = team1Name !== undefined || team2Name !== undefined;
+    const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
+
+    const warmSettings = getCachedSettings();
+    const warmPlayers = getCachedPlayers();
+    const warmValidation = warmSettings
+      ? validateDoublesMatchInput({
+          team1Player1Id,
+          team1Player2Id,
+          team2Player1Id,
+          team2Player2Id,
+          score1,
+          score2,
+          settings: warmSettings,
+        })
+      : null;
+    const warmPlayerSet = warmPlayers ? new Set(warmPlayers.map((p) => p.id)) : null;
+    const canFastInsert = Boolean(
+      warmSettings &&
+        warmValidation?.valid &&
+        warmPlayerSet &&
+        ids.every((pid) => warmPlayerSet.has(pid)),
+    );
+
+    if (canFastInsert) {
+      const fastSettingsKeys = [
+        'state_revision',
+        'doubles_matches_store',
+        ...(addedBy?.name ? ['doubles_attribution'] : []),
+        ...(wantsTeamNames ? ['doubles_team_names'] : []),
+      ];
+      const [rowsResult, sMap] = await Promise.all([
+        restRequest('/doubles_matches', {
+          method: 'POST',
+          prefer: 'return=representation',
+          body: {
+            team1_player1_id: ids[0],
+            team1_player2_id: ids[1],
+            team2_player1_id: ids[2],
+            team2_player2_id: ids[3],
+            score1: warmValidation.score1,
+            score2: warmValidation.score2,
+            notes: cleanNotes,
+            played_at: normalizedPlayedAt,
+          },
+        }).catch((err) => {
+          if (isMissingRelationError(err)) return null;
+          if (err.pgCode === '23503') {
+            playersCache = null;
+            return { fkMissing: true };
+          }
+          throw err;
+        }),
+        readSettingsMap(fastSettingsKeys),
+      ]);
+
+      if (rowsResult?.fkMissing) {
+        return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
+      }
+
+      const revBefore = formatDbRevision(sMap.state_revision);
+      const existingAttrMap = addedBy?.name ? normalizeObjectMap(sMap.doubles_attribution) : null;
+
+      if (rowsResult !== null) {
+        const inserted = rowsResult[0];
+        let attrMap = null;
+        if (addedBy?.name && existingAttrMap) {
+          attrMap = {
+            ...existingAttrMap,
+            [String(inserted.id)]: {
+              userId: addedBy.userId ?? null,
+              name: normalizeName(addedBy.name),
+            },
+          };
+        }
+        const [, nextTeamNames, nextRev] = await Promise.all([
+          attrMap ? writeSettingsJson('doubles_attribution', attrMap).catch(() => {}) : null,
+          wantsTeamNames
+            ? applyTeamNamesUpdate(
+                ids[0],
+                ids[1],
+                ids[2],
+                ids[3],
+                team1Name,
+                team2Name,
+                sMap.doubles_team_names || {},
+              )
+            : null,
+          touchRevision(),
+        ]);
+        return {
+          doublesMatch: mapDoublesMatchRow(inserted, attrMap),
+          revisionBefore: revBefore,
+          revision: nextRev,
+          ...(nextTeamNames ? { teamNames: nextTeamNames } : {}),
+        };
+      }
+
+      const arr = Array.isArray(sMap.doubles_matches_store) ? [...sMap.doubles_matches_store] : [];
+      const nextId = arr.reduce((acc, m) => Math.max(acc, Number(m.id) || 0), 0) + 1;
+      const item = {
+        id: nextId,
+        team1Player1Id: ids[0],
+        team1Player2Id: ids[1],
+        team2Player1Id: ids[2],
+        team2Player2Id: ids[3],
+        score1: warmValidation.score1,
+        score2: warmValidation.score2,
+        notes: cleanNotes,
+        playedAt: normalizedPlayedAt,
+        createdAt: new Date().toISOString(),
+        addedByUserId: addedBy?.userId ?? null,
+        addedByName: addedBy?.name ? normalizeName(addedBy.name) : '',
+      };
+      arr.unshift(item);
+      const [, nextTeamNames, nextRev] = await Promise.all([
+        writeSettingsJson('doubles_matches_store', arr),
+        wantsTeamNames
+          ? applyTeamNamesUpdate(
+              ids[0],
+              ids[1],
+              ids[2],
+              ids[3],
+              team1Name,
+              team2Name,
+              sMap.doubles_team_names || {},
+            )
+          : null,
+        touchRevision(),
+      ]);
+      return {
+        doublesMatch: item,
+        revisionBefore: revBefore,
+        revision: nextRev,
+        ...(nextTeamNames ? { teamNames: nextTeamNames } : {}),
+      };
+    }
+
+    settingsCache = null;
+    playersCache = null;
     const settingsKeys = [
       'championship_rules',
       'state_revision',
@@ -1167,7 +1416,7 @@ export function createSupabaseStore({ url, key }) {
       readSettingsMap(settingsKeys),
       listPlayers(),
     ]);
-    const settings = normalizeSettingsValue(sMap.championship_rules);
+    const settings = setCachedSettings(normalizeSettingsValue(sMap.championship_rules));
     const revBefore = formatDbRevision(sMap.state_revision);
     const existingAttrMap = addedBy?.name ? normalizeObjectMap(sMap.doubles_attribution) : null;
 
@@ -1184,18 +1433,10 @@ export function createSupabaseStore({ url, key }) {
       return { error: validation.message, code: validation.code, status: 400 };
     }
 
-    const ids = [team1Player1Id, team1Player2Id, team2Player1Id, team2Player2Id].map(Number);
     const playerIdSet = new Set(players.map((p) => p.id));
     if (ids.some((pid) => !playerIdSet.has(pid))) {
       return { error: 'Um ou mais jogadores selecionados não foram encontrados.', status: 404 };
     }
-
-    const normalizedPlayedAt = normalizePlayedAt(playedAt);
-    if (!normalizedPlayedAt) {
-      return { error: 'Data/hora da partida inválida.', status: 400 };
-    }
-
-    const cleanNotes = String(notes ?? '').trim().slice(0, 120);
 
     try {
       const rows = await restRequest('/doubles_matches', {
@@ -1961,7 +2202,7 @@ export function createSupabaseStore({ url, key }) {
       ).catch((error) => (isMissingRelationError(error) ? null : Promise.reject(error))),
     ]);
 
-    const settings = normalizeSettingsValue(sMap.championship_rules);
+    const settings = setCachedSettings(normalizeSettingsValue(sMap.championship_rules));
     const matchAttr = normalizeObjectMap(sMap.match_attribution);
     const matches = (matchRows || []).map((row) => mapMatchRow(row, matchAttr));
 
@@ -2004,6 +2245,8 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function importSnapshot(snapshot) {
+    settingsCache = null;
+    playersCache = null;
     if (!snapshot || !Array.isArray(snapshot.players) || !Array.isArray(snapshot.matches)) {
       return { error: 'Arquivo de backup inválido.', status: 400 };
     }
@@ -2221,6 +2464,7 @@ export function createSupabaseStore({ url, key }) {
     getRevision,
     getLastKnownRevision,
     getSnapshotInputs,
+    preloadAuthContext,
     getAuthSecretSeed,
     broadcastStateChange,
     getSettings,

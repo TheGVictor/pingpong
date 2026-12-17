@@ -324,6 +324,202 @@ export const RESENHA_PACK = Object.freeze([
     buildText: ({ winPoints }) =>
       `Um winner no cantinho vale +${winPoints} pts na tabela — mas o olhar de espanto do adversário não tem preço!`,
   },
+  {
+    key: 'raquete-emprestada',
+    category: 'DESCULPA PREMIUM',
+    emoji: '🪵',
+    tone: 'roast',
+    headline: 'Culpa da madeira',
+    focusRole: 'playerA',
+    buildText: ({ playerA }) =>
+      `Manual de sobrevivência na sala: ${playerA} já testa duas raquetes antes de entrar pra evitar "borracha morta".`,
+  },
+  {
+    key: 'so-mais-uma-saideira',
+    category: 'HORA EXTRA',
+    emoji: '⏳',
+    tone: 'news',
+    headline: 'A saideira eterna',
+    buildText: () =>
+      'Maior mentira contada na frente da mesa: "Juro que essa é a última e eu volto pro computador!"',
+  },
+  {
+    key: 'narrao-de-olimpiada',
+    category: 'TRANSMISSÃO AO VIVO',
+    emoji: '🎙️',
+    tone: 'news',
+    headline: 'Voz da galeria',
+    buildText: () =>
+      'Tem colega que não entra pra jogar, mas narra cada ponto disputado como se fosse final olímpica na TV.',
+  },
+  {
+    key: 'bola-na-casquinha-morta',
+    category: 'SORTE DE CAMPEÃO',
+    emoji: '🍀',
+    tone: 'epic',
+    headline: 'Calculadíssima!',
+    focusRole: 'leader',
+    buildText: () =>
+      'A bola bateu na fita, chorou em cima da rede e caiu mortinha do outro lado: "Treino todo dia pra isso", jura o vencedor.',
+  },
+  {
+    key: 'modo-muralha',
+    category: 'DEFESA IMPENETRÁVEL',
+    emoji: '🧱',
+    tone: 'streak',
+    headline: 'Paredão ligado',
+    focusRole: 'playerB',
+    buildText: ({ playerB }) =>
+      `Aviso de perigo: quando ${playerB} dá dois passos pra trás e ativa o modo muralha, até cortada forte volta mansinha.`,
+  },
+  {
+    key: 'smash-na-parede',
+    category: 'ARTILHARIA',
+    emoji: '☄️',
+    tone: 'roast',
+    headline: 'Mirando no satélite',
+    buildText: () =>
+      'Momento de silêncio pela bolinha que recebeu um smash com 120% de força e quase atravessou o vidro da sala.',
+  },
+  {
+    key: 'hoje-to-cansado',
+    category: 'BLEFE AVANÇADO',
+    emoji: '🥱',
+    tone: 'roast',
+    headline: 'Cansado até ganhar',
+    buildText: ({ target }) =>
+      `Cuidado máximo com quem entra na fila dizendo "hoje tô sem braço nenhum" — geralmente fecha ${target}×1 rindo.`,
+  },
+  {
+    key: 'relogio-do-almoco',
+    category: 'CORRIDA CONTRA O TEMPO',
+    emoji: '🍱',
+    tone: 'epic',
+    headline: 'Set infinito',
+    buildText: () =>
+      'Nada une mais uma equipe do que todo mundo olhando o relógio do almoço enquanto o placar trava em 13×13.',
+  },
+  {
+    key: 'revanche-imediata',
+    category: 'CLIMA QUENTE',
+    emoji: '🔁',
+    tone: 'rivalry',
+    headline: 'Não aceitou perder',
+    focusRole: 'playerA',
+    buildText: ({ playerA, playerB }) =>
+      `${playerA} mal soltou a raquete e já pediu "melhor de três" contra ${playerB} antes mesmo de secar o suor.`,
+  },
+  {
+    key: 'deixa-que-eu-vou',
+    category: 'SINCRONIA ZERO',
+    emoji: '🫣',
+    tone: 'roast',
+    headline: 'Diálogo de duplas',
+    buildText: () =>
+      'Clássico absoluto das duplas: um grita "É minha!", o outro responde "Deixa!", e a bola passa intacta no meio dos dois.',
+  },
+  {
+    key: 'luz-no-olho',
+    category: 'ENGENHARIA DE DESCULPA',
+    emoji: '💡',
+    tone: 'roast',
+    headline: 'Ofuscado',
+    buildText: () =>
+      'Novo recorde na tabela de justificativas: culpar a lâmpada do teto e a cor da camisa do adversário na mesma jogada.',
+  },
+  {
+    key: 'saque-efeito-fantasma',
+    category: 'EFEITO',
+    emoji: '🌀',
+    tone: 'streak',
+    headline: 'Curva impossível',
+    focusRole: 'leader',
+    buildText: ({ leader }) =>
+      `A física ainda tenta explicar o efeito lateral que ${leader} coloca no saque — a bola quica pra esquerda e foge pra direita.`,
+  },
+  {
+    key: 'comemoracao-antes-da-hora',
+    category: 'ZICA CONFIRMADA',
+    emoji: '🙈',
+    tone: 'roast',
+    headline: 'Secou cedo demais',
+    buildText: ({ deuceScore }) =>
+      `Lição diária da mesa: nunca comemore com ${deuceScore}×3 achando que o set acabou — o vira-vira tá sempre espreitando.`,
+  },
+  {
+    key: 'ranking-no-grupo',
+    category: 'RESENHA DIGITAL',
+    emoji: '💬',
+    tone: 'news',
+    headline: 'Print guardado',
+    focusRole: 'mostActive',
+    buildText: ({ mostActive }) =>
+      `Plantão da firma: ${mostActive} já tirou print da tabela hoje só para jogar na cara do grupo mais tarde.`,
+  },
+  {
+    key: 'tenis-liso',
+    category: 'EQUIPAMENTO',
+    emoji: '👟',
+    tone: 'roast',
+    headline: 'Sem aderência',
+    buildText: () =>
+      'Previsão do dia: quando o placar aperta, todo mundo olha pra sola do tênis reclamando que o piso está escorregadio.',
+  },
+  {
+    key: 'fila-da-mesa',
+    category: 'CONCORRÊNCIA',
+    emoji: '🛎️',
+    tone: 'news',
+    headline: 'Mesa disputada',
+    buildText: () =>
+      'Quem ganha fica na mesa! A fila tá grande hoje e ninguém quer ceder a raquete antes de pelo menos dois sets seguidos.',
+  },
+  {
+    key: 'lob-humilhante',
+    category: 'HUMILHAÇÃO SUTIL',
+    emoji: '🎈',
+    tone: 'rivalry',
+    headline: 'Balãozinho mortal',
+    buildText: () =>
+      'Poucas coisas mexem tanto com o psicológico quanto dar três cortadas seguidas e o adversário devolver rindo de balãozinho.',
+  },
+  {
+    key: 'aquele-saque-rapido',
+    category: 'ALÔ JUIZ',
+    emoji: '⚡',
+    tone: 'rivalry',
+    headline: 'Nem olhei!',
+    buildText: () =>
+      'Polêmica eterna do saque relâmpago: "Você sacou enquanto eu ainda estava amarrando o tênis, esse ponto não vale!"',
+  },
+  {
+    key: 'ritual-da-toalha',
+    category: 'ESTILO PRO',
+    emoji: '🥋',
+    tone: 'streak',
+    headline: 'Catimba profissional',
+    focusRole: 'playerB',
+    buildText: ({ playerB }) =>
+      `Catimba nível circuito mundial: ${playerB} dá aquela respirada lenta no 5×5 só para esfriar a mão quente do rival.`,
+  },
+  {
+    key: 'troca-de-lado-tatica',
+    category: 'SUPERSTIÇÃO',
+    emoji: '🔀',
+    tone: 'news',
+    headline: 'Lado abençoado',
+    buildText: () =>
+      'Superstição confirmada na sala: perdeu duas seguidas? Tem que inverter de lado da mesa na hora pra mudar a maré.',
+  },
+  {
+    key: 'bola-debaixo-do-armario',
+    category: 'EXPEDIÇÃO',
+    emoji: '🔦',
+    tone: 'roast',
+    headline: 'Missão resgate',
+    buildText: () =>
+      'Intervalo técnico obrigatório: três pessoas abaixadas com lanterna tentando resgatar a última bolinha boa debaixo do armário.',
+  },
 ]);
 
 function buildFriendlyNamesMap(players = []) {
