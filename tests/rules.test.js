@@ -491,6 +491,38 @@ test('deuce/overtime loss (6x6+ such as 15x13, 8x6, or 7x6) awards 2 pts while 7
     winnerPoints: 4,
     loserPoints: 2,
   });
+  // Regular 11-point sets like 11x7, 11x6, 11x8 did not go to overtime/deuce -> loser earns 1 pt
+  for (const [s1, s2] of [
+    [11, 6],
+    [11, 7],
+    [11, 8],
+  ]) {
+    assert.deepEqual(getMatchScoreAward(s1, s2, DEFAULT_SETTINGS), {
+      isDeuce: false,
+      winnerPoints: 4,
+      loserPoints: 1,
+    });
+    assert.deepEqual(getMatchScoreAward(s1, s2, { ...DEFAULT_SETTINGS, winByTwo: true }), {
+      isDeuce: false,
+      winnerPoints: 4,
+      loserPoints: 1,
+    });
+  }
+  assert.deepEqual(getMatchScoreAward(11, 9, DEFAULT_SETTINGS), {
+    isDeuce: false,
+    winnerPoints: 4,
+    loserPoints: 1,
+  });
+  assert.deepEqual(getMatchScoreAward(11, 9, { ...DEFAULT_SETTINGS, winByTwo: true }), {
+    isDeuce: true,
+    winnerPoints: 4,
+    loserPoints: 2,
+  });
+  assert.deepEqual(getMatchScoreAward(11, 10, DEFAULT_SETTINGS), {
+    isDeuce: true,
+    winnerPoints: 4,
+    loserPoints: 2,
+  });
 
   const players = [
     { id: 1, name: 'Vencedor', color: '#0f4c81', active: true },

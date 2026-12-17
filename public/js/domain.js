@@ -72,11 +72,23 @@ export function getMatchPointBreakdown(settings = DEFAULT_SETTINGS) {
 }
 
 /**
- * Return true when a match reached at least (pointsToWin - 1) x (pointsToWin - 1), e.g. 6x6.
+ * Return true only when a match actually climbed into deuce/overtime
+ * (e.g. 6x6+ on a 7-point match, or 10x10+ on an 11-point match; 11x7 is a regular 11-pt set).
  */
 export function isDeuceMatch(score1, score2, settings = DEFAULT_SETTINGS) {
   const target = Number(settings?.pointsToWin ?? DEFAULT_SETTINGS.pointsToWin);
-  return Math.min(Number(score1), Number(score2)) >= target - 1;
+  const winByTwo = Boolean(settings?.winByTwo);
+  const s1 = Number(score1);
+  const s2 = Number(score2);
+  const max = Math.max(s1, s2);
+  const min = Math.min(s1, s2);
+
+  if (target < 11 && max === 11) {
+    if (min >= 10) return true;
+    return winByTwo && max - min === 2 && min >= target - 1;
+  }
+
+  return min >= target - 1;
 }
 
 /**
