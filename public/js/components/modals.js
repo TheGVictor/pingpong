@@ -369,6 +369,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
     };
 
     saveBtn.disabled = true;
+    saveBtn.textContent = 'Salvando…';
     try {
       const res = match
         ? await api.updateMatch(match.id, payload)
@@ -618,6 +619,8 @@ export function openPlayerModal({
     event.preventDefault();
     errBox.style.display = 'none';
     saveBtn.disabled = true;
+    const prevBtnText = saveBtn.textContent;
+    saveBtn.textContent = 'Salvando…';
 
     const payload = {
       name: nameInput.value.trim(),
@@ -640,6 +643,7 @@ export function openPlayerModal({
       errBox.textContent = error.message;
       errBox.style.display = 'block';
       saveBtn.disabled = false;
+      saveBtn.textContent = prevBtnText;
     }
   });
 }
@@ -1853,6 +1857,13 @@ export function openSettingsModal({
 
   modalRoot.querySelector('#settings-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    const form = event.currentTarget;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const prevText = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Salvando…';
+    }
     try {
       const res = await api.updateSettings({
         championshipName: modalRoot.querySelector('#set-champ-name').value.trim(),
@@ -1862,11 +1873,15 @@ export function openSettingsModal({
         pointsPerWin: Number(ptsVictoryInput.value),
         winByTwo: modalRoot.querySelector('#set-win-by-two').checked,
       });
+      close();
       onSuccess(res.state);
       onToast('Regras atualizadas!');
-      close();
     } catch (error) {
       onToast(error.message, true);
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevText;
+      }
     }
   });
 

@@ -150,6 +150,8 @@ export function openChallengeModal({
   modalRoot.querySelector('#challenge-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     submitBtn.disabled = true;
+    const prevText = submitBtn.textContent;
+    submitBtn.textContent = 'Enviando…';
     try {
       const message = modalRoot.querySelector('#ch-message').value.trim();
       const res = await api.createChallenge({ challengerId, challengedId, message });
@@ -161,6 +163,7 @@ export function openChallengeModal({
     } catch (error) {
       onToast?.(error.message, true);
       submitBtn.disabled = false;
+      submitBtn.textContent = prevText;
     }
   });
 

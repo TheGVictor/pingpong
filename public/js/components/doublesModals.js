@@ -454,6 +454,7 @@ export function openDoublesMatchModal({
     };
 
     saveBtn.disabled = true;
+    saveBtn.textContent = 'Salvando…';
     try {
       const res = match
         ? await api.updateDoublesMatch(match.id, payload)

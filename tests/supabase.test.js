@@ -37,8 +37,9 @@ function createMockPostgrestServer() {
   let nextPlayerId = INITIAL_PLAYERS.length + 1;
   let nextMatchId = 1;
 
-  const state = {
+    const state = {
     broadcasts: [],
+    requestCount: 0,
     players: INITIAL_PLAYERS.map((p, idx) => ({
       id: idx + 1,
       name: p.name,
@@ -68,6 +69,7 @@ function createMockPostgrestServer() {
     assert.equal(req.headers.authorization, undefined);
 
     const url = new URL(req.url, 'http://127.0.0.1');
+    state.requestCount += 1;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const rawBody = Buffer.concat(chunks).toString('utf-8');
@@ -86,6 +88,16 @@ function createMockPostgrestServer() {
     if (table === 'settings') {
       if (req.method === 'GET') {
         const keyFilter = url.searchParams.get('key');
+        if (keyFilter?.startsWith('in.(') && keyFilter.endsWith(')')) {
+          const wanted = new Set(
+            keyFilter
+              .slice(4, -1)
+              .split(',')
+              .map((k) => decodeURIComponent(k.trim())),
+          );
+          res.end(JSON.stringify(state.settings.filter((s) => wanted.has(s.key))));
+          return;
+        }
         const targetKey = keyFilter?.startsWith('eq.') ? keyFilter.slice(3) : 'championship_rules';
         res.end(JSON.stringify(state.settings.filter((s) => s.key === targetKey)));
         return;
@@ -231,6 +243,7 @@ function createMockPostgrestServer() {
     res.end(JSON.stringify({ message: 'Unknown route' }));
   });
 
+  server.mockState = state;
   return server;
 }
 
@@ -595,8 +608,23 @@ test('Supabase store supports challenge accept/decline and +5/-1 scoring even on
     if (table === 'settings') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (req.method === 'GET') {
-        const k = url.searchParams.get('key')?.replace(/^eq\./, '');
-        res.end(JSON.stringify(settingsMap.has(k) ? [{ value: settingsMap.get(k) }] : []));
+        const keyFilter = url.searchParams.get('key') || '';
+        if (keyFilter.startsWith('in.(') && keyFilter.endsWith(')')) {
+          const keys = keyFilter
+            .slice(4, -1)
+            .split(',')
+            .map((k) => decodeURIComponent(k.trim()));
+          const rowsOut = [];
+          for (const key of keys) {
+            if (settingsMap.has(key)) {
+              rowsOut.push({ key, value: settingsMap.get(key) });
+            }
+          }
+          res.end(JSON.stringify(rowsOut));
+          return;
+        }
+        const k = keyFilter.replace(/^eq\./, '');
+        res.end(JSON.stringify(settingsMap.has(k) ? [{ key: k, value: settingsMap.get(k) }] : []));
         return;
       }
       if (req.method === 'POST') {
@@ -718,5 +746,106 @@ test('Supabase store supports challenge accept/decline and +5/-1 scoring even on
     assert.equal(claimedIds.includes(6), true);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('Supabase save mutations use batched queries and revision-verified fast cache while detecting external changes', async () => {
+  const mockSupabase = createMockPostgrestServer();
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  const { port } = mockSupabase.address();
+
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SECRET_KEY;
+  process.env.SUPABASE_URL = `http://127.0.0.1:${port}`;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key';
+
+  try {
+    const enterRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Gabriel Sancinetti', email: 'fast@pingpong.com' },
+      }),
+      enterRes,
+    );
+    assert.equal(enterRes.status, 201);
+    const token = enterRes.json().token;
+    const [p1, p2] = enterRes.json().state.players;
+    const initialRev = enterRes.json().state.revision;
+    assert.ok(initialRev);
+
+    // First save seeds db: state_revision and populates warm fast cache
+    const m1 = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 4 },
+      }),
+      m1,
+    );
+    assert.equal(m1.status, 201);
+    assert.equal(m1.json().state.matches.length, 1);
+    assert.equal(m1.json().state.matches[0].score2, 4);
+    assert.match(m1.json().state.revision, /^db:/);
+
+    // Second immediate save skips user auth GET + uses revision-verified fast cache (<= 7 HTTP calls total)
+    const countBeforeM2 = mockSupabase.mockState.requestCount;
+    const m2 = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { player1Id: p2.id, player2Id: p1.id, score1: 7, score2: 2 },
+      }),
+      m2,
+    );
+    const m2HttpCalls = mockSupabase.mockState.requestCount - countBeforeM2;
+    assert.equal(m2.status, 201);
+    assert.equal(m2.json().state.matches.length, 2);
+    assert.equal(m2.json().state.standings.find((s) => s.playerId === p1.id).played, 2);
+    assert.ok(m2HttpCalls <= 7, `expected warm save <= 7 HTTP calls, got ${m2HttpCalls}`);
+
+    // External update on Supabase (e.g. another admin container bumped state_revision) invalidates fast cache automatically
+    await fetch(`http://127.0.0.1:${port}/rest/v1/players`, {
+      method: 'POST',
+      headers: { apikey: 'sb_secret_test_key', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Externo Silva', color: '#112233', active: true }),
+    });
+    await fetch(`http://127.0.0.1:${port}/rest/v1/settings?on_conflict=key`, {
+      method: 'POST',
+      headers: { apikey: 'sb_secret_test_key', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'state_revision', value: 'ext-bump-99' }),
+    });
+
+    const countBeforeM3 = mockSupabase.mockState.requestCount;
+    const m3 = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=matches',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 1 },
+      }),
+      m3,
+    );
+    const m3HttpCalls = mockSupabase.mockState.requestCount - countBeforeM3;
+    assert.equal(m3.status, 201);
+    assert.equal(m3.json().state.matches.length, 3);
+    assert.equal(
+      m3.json().state.players.some((p) => p.name === 'Externo Silva'),
+      true,
+    );
+    // Cold/invalidated rebuild uses batched settings + tables (<= 12 HTTP calls vs 20+ previously)
+    assert.ok(m3HttpCalls <= 12, `expected cold/batched save <= 12 HTTP calls, got ${m3HttpCalls}`);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevKey;
+    await new Promise((resolve) => mockSupabase.close(resolve));
   }
 });

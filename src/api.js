@@ -92,6 +92,26 @@ async function resolveAuthenticatedUser(req, db) {
   return user;
 }
 
+async function authenticateAndReadJson(req, res, db) {
+  const authPromise = resolveAuthenticatedUser(req, db);
+  const bodyPromise = readJsonBody(req).then(
+    (data) => ({ ok: true, data }),
+    (error) => ({ ok: false, error }),
+  );
+  const [authUser, bodyResult] = await Promise.all([authPromise, bodyPromise]);
+  if (!authUser) {
+    sendJson(res, 401, {
+      error: 'Faça login com seu nome e e-mail para fazer alterações.',
+      code: 'AUTH_REQUIRED',
+    });
+    return null;
+  }
+  if (!bodyResult.ok) {
+    throw bodyResult.error;
+  }
+  return { authUser, body: bodyResult.data };
+}
+
 async function requireAuthenticatedUser(req, res, db) {
   const user = await resolveAuthenticatedUser(req, db);
   if (!user) {
@@ -192,13 +212,14 @@ async function resolveFastRevision(db) {
   }
 }
 
-function createStateEntry(state, dbRevision) {
+function createStateEntry(state, dbRevision, raw = null) {
   const etag = state?.revision ? `"${state.revision}"` : '';
   let jsonStr = null;
   let gzipBuf = null;
   return {
-    revision: dbRevision || null,
+    revision: dbRevision || state?.revision || null,
     state,
+    raw,
     etag,
     getJson() {
       if (jsonStr === null) {
@@ -216,10 +237,51 @@ function createStateEntry(state, dbRevision) {
   };
 }
 
+function getCachedStateEntry(db, options = {}) {
+  if (!db || typeof db !== 'object') return null;
+  const dbCache = stateCacheByDb.get(db);
+  return dbCache?.get(getStateOptionsKey(options)) || null;
+}
+
+function storeCachedStateEntry(db, options, entry) {
+  if (!db || typeof db !== 'object' || !entry?.revision) return;
+  let dbCache = stateCacheByDb.get(db);
+  if (!dbCache) {
+    dbCache = new Map();
+    stateCacheByDb.set(db, dbCache);
+  }
+  dbCache.set(getStateOptionsKey(options), entry);
+}
+
+function tryApplyMutationToCachedEntry(db, options, fastMeta) {
+  if (!fastMeta || typeof fastMeta.rawMutator !== 'function') return null;
+  const result = fastMeta.result;
+  const revBefore = result?.revisionBefore;
+  const nextRevision =
+    result?.revision ||
+    (typeof db?.getLastKnownRevision === 'function' ? db.getLastKnownRevision() : null);
+  if (!revBefore || !nextRevision) return null;
+
+  const prevEntry = getCachedStateEntry(db, options);
+  if (!prevEntry?.raw || prevEntry.revision !== revBefore) return null;
+
+  const nextRaw = fastMeta.rawMutator(prevEntry.raw);
+  if (!nextRaw) return null;
+
+  const snapshot = buildChampionshipSnapshot({
+    ...nextRaw,
+    storageMode: db.storageMode || 'sqlite',
+    revision: nextRevision,
+  });
+  const payload = options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
+  const entry = createStateEntry(payload, snapshot.revision || nextRevision, nextRaw);
+  storeCachedStateEntry(db, options, entry);
+  return entry;
+}
+
 async function getOrBuildStateEntry(db, options = {}, { knownRevision = undefined } = {}) {
   const optionsKey = getStateOptionsKey(options);
-  let dbCache = db && typeof db === 'object' ? stateCacheByDb.get(db) : null;
-  const cached = dbCache?.get(optionsKey) || null;
+  const cached = getCachedStateEntry(db, options);
 
   let fastRev = knownRevision;
   if (cached && cached.revision && fastRev === undefined) {
@@ -236,45 +298,59 @@ async function getOrBuildStateEntry(db, options = {}, { knownRevision = undefine
   }
 
   const buildPromise = (async () => {
-    const revPromise =
-      fastRev !== undefined
-        ? Promise.resolve(fastRev)
-        : resolveFastRevision(db);
+    let rawInputs;
+    let dbRevision;
+    if (typeof db.getSnapshotInputs === 'function') {
+      const bundle = await db.getSnapshotInputs({ knownRevision: fastRev });
+      dbRevision = bundle.revision || fastRev || null;
+      rawInputs = {
+        settings: bundle.settings,
+        players: bundle.players,
+        matches: bundle.matches,
+        doublesMatches: bundle.doublesMatches,
+        challenges: bundle.challenges,
+        teamNames: bundle.teamNames,
+        photoHistory: bundle.photoHistory,
+      };
+    } else {
+      const revPromise =
+        fastRev !== undefined
+          ? Promise.resolve(fastRev)
+          : resolveFastRevision(db);
 
-    const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, dbRevision] =
-      await Promise.all([
-        db.getSettings(),
-        db.listPlayers(),
-        db.listMatches(),
-        typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
-        typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
-        typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
-        typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
-        revPromise,
-      ]);
+      const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, resolvedRev] =
+        await Promise.all([
+          db.getSettings(),
+          db.listPlayers(),
+          db.listMatches(),
+          typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
+          typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
+          typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
+          typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
+          revPromise,
+        ]);
+
+      dbRevision = resolvedRev;
+      rawInputs = {
+        settings,
+        players,
+        matches,
+        doublesMatches,
+        challenges,
+        teamNames,
+        photoHistory,
+      };
+    }
 
     const snapshot = buildChampionshipSnapshot({
-      settings,
-      players,
-      matches,
-      doublesMatches,
-      challenges,
-      teamNames,
-      photoHistory,
+      ...rawInputs,
       storageMode: db.storageMode || 'sqlite',
       revision: dbRevision || undefined,
     });
 
     const payload = options.realtime ? { ...snapshot, realtime: options.realtime } : snapshot;
-    const entry = createStateEntry(payload, dbRevision);
-
-    if (db && typeof db === 'object' && dbRevision) {
-      if (!dbCache) {
-        dbCache = new Map();
-        stateCacheByDb.set(db, dbCache);
-      }
-      dbCache.set(optionsKey, entry);
-    }
+    const entry = createStateEntry(payload, snapshot.revision || dbRevision, rawInputs);
+    storeCachedStateEntry(db, options, entry);
     return entry;
   })();
 
@@ -301,6 +377,17 @@ export async function buildStatePayload(db, options = {}) {
   return entry.state;
 }
 
+function notifyMutationListeners(db, options, eventPayload) {
+  return Promise.allSettled([
+    typeof db.broadcastStateChange === 'function'
+      ? db.broadcastStateChange(eventPayload)
+      : Promise.resolve(),
+    typeof options.onMutation === 'function'
+      ? Promise.resolve(options.onMutation(eventPayload))
+      : Promise.resolve(),
+  ]);
+}
+
 async function sendMutationState(
   res,
   status,
@@ -310,23 +397,42 @@ async function sendMutationState(
   reason,
   extraHeaders = {},
   req = null,
+  fastMeta = null,
 ) {
-  invalidateStateCache(db);
-  const state = await buildStatePayload(db, options);
-  const eventPayload = {
-    reason,
-    revision: state.revision,
-    actionAt: new Date().toISOString(),
-  };
+  const actionAt = new Date().toISOString();
+  const fastEntry = tryApplyMutationToCachedEntry(db, options, fastMeta);
 
-  await Promise.allSettled([
-    typeof db.broadcastStateChange === 'function'
-      ? db.broadcastStateChange(eventPayload)
-      : Promise.resolve(),
-    typeof options.onMutation === 'function'
-      ? Promise.resolve(options.onMutation(eventPayload))
-      : Promise.resolve(),
-  ]);
+  let state;
+  if (fastEntry) {
+    state = fastEntry.state;
+    await notifyMutationListeners(db, options, {
+      reason,
+      revision: state.revision,
+      actionAt,
+    });
+  } else {
+    invalidateStateCache(db);
+    const knownRev =
+      fastMeta?.result?.revision ||
+      (typeof db?.getLastKnownRevision === 'function' ? db.getLastKnownRevision() : null) ||
+      undefined;
+
+    if (knownRev) {
+      const [entry] = await Promise.all([
+        getOrBuildStateEntry(db, options, { knownRevision: knownRev }),
+        notifyMutationListeners(db, options, { reason, revision: knownRev, actionAt }),
+      ]);
+      state = entry.state;
+    } else {
+      const entry = await getOrBuildStateEntry(db, options);
+      state = entry.state;
+      await notifyMutationListeners(db, options, {
+        reason,
+        revision: state.revision,
+        actionAt,
+      });
+    }
+  }
 
   sendJson(res, status, { ...extraPayload, state }, extraHeaders, req);
 }
@@ -490,13 +596,19 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/auth/profile' && method === 'PATCH') {
-      const currentUser = await resolveAuthenticatedUser(req, db);
+      const [currentUser, bodyResult] = await Promise.all([
+        resolveAuthenticatedUser(req, db),
+        readJsonBody(req).then(
+          (data) => ({ ok: true, data }),
+          (error) => ({ ok: false, error }),
+        ),
+      ]);
       if (!currentUser) {
         sendJson(res, 401, { error: 'Faça login para editar seu perfil.' });
         return true;
       }
-
-      const body = await readJsonBody(req);
+      if (!bodyResult.ok) throw bodyResult.error;
+      const body = bodyResult.data;
       const prevEmail = currentUser.email;
       const nextName =
         body.name !== undefined ? normalizeName(body.name) : normalizeName(currentUser.name);
@@ -583,6 +695,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
 
       let syncedPlayerUpdated = false;
       let playerSyncError = '';
+      let syncedPlayerResult = null;
       if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
         const playerPatch = {};
         if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
@@ -594,6 +707,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           });
           if (!resPlayer.error) {
             syncedPlayerUpdated = true;
+            syncedPlayerResult = resPlayer;
           } else {
             playerSyncError = resPlayer.error;
           }
@@ -616,6 +730,27 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           options,
           'profile:updated',
           { 'Set-Cookie': buildSessionCookieHeader(token, { secure: isSecure }) },
+          req,
+          syncedPlayerResult
+            ? {
+                result: syncedPlayerResult,
+                rawMutator: (raw) => ({
+                  ...raw,
+                  players: raw.players.map((p) =>
+                    p.id === syncedPlayerResult.player.id ? syncedPlayerResult.player : p,
+                  ),
+                  ...(syncedPlayerResult.photoHistoryPatch
+                    ? {
+                        photoHistory: {
+                          ...raw.photoHistory,
+                          [syncedPlayerResult.photoHistoryPatch.key]:
+                            syncedPlayerResult.photoHistoryPatch.history,
+                        },
+                      }
+                    : {}),
+                }),
+              }
+            : null,
         );
         return true;
       }
@@ -710,15 +845,30 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/players' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
-      const result = await db.createPlayer(body);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const result = await db.createPlayer(auth.body);
       if (result.error) {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
-      await sendMutationState(res, 201, { player: result.player }, db, options, 'player:created');
+      await sendMutationState(
+        res,
+        201,
+        { player: result.player },
+        db,
+        options,
+        'player:created',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            players: [...raw.players, result.player],
+          }),
+        },
+      );
       return true;
     }
 
@@ -746,6 +896,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           db,
           options,
           'player:photo-deleted',
+          {},
+          req,
         );
         return true;
       }
@@ -757,9 +909,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
-        const authUser = await requireAuthenticatedUser(req, res, db);
-        if (!authUser) return true;
-        const body = await readJsonBody(req);
+        const auth = await authenticateAndReadJson(req, res, db);
+        if (!auth) return true;
+        const { authUser, body } = auth;
         const result = await db.updatePlayer(id, {
           ...body,
           addedBy: { userId: authUser.id, name: authUser.name },
@@ -768,12 +920,42 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
-        if (authUser.linkedPlayerId === id && body.photoUrl !== undefined && typeof db.upsertUser === 'function') {
-          await Promise.resolve()
-            .then(() => db.upsertUser({ ...authUser, photoUrl: result.player.photoUrl }))
-            .catch(() => {});
-        }
-        await sendMutationState(res, 200, { player: result.player }, db, options, 'player:updated');
+        const upsertLinkedPhotoPromise =
+          authUser.linkedPlayerId === id &&
+          body.photoUrl !== undefined &&
+          typeof db.upsertUser === 'function'
+            ? Promise.resolve()
+                .then(() => db.upsertUser({ ...authUser, photoUrl: result.player.photoUrl }))
+                .catch(() => {})
+            : Promise.resolve();
+        await Promise.all([
+          upsertLinkedPhotoPromise,
+          sendMutationState(
+            res,
+            200,
+            { player: result.player },
+            db,
+            options,
+            'player:updated',
+            {},
+            req,
+            {
+              result,
+              rawMutator: (raw) => ({
+                ...raw,
+                players: raw.players.map((p) => (p.id === result.player.id ? result.player : p)),
+                ...(result.photoHistoryPatch
+                  ? {
+                      photoHistory: {
+                        ...raw.photoHistory,
+                        [result.photoHistoryPatch.key]: result.photoHistoryPatch.history,
+                      },
+                    }
+                  : {}),
+              }),
+            },
+          ),
+        ]);
         return true;
       }
 
@@ -792,6 +974,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           db,
           options,
           'player:deleted',
+          {},
+          req,
         );
         return true;
       }
@@ -804,9 +988,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/matches' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const { authUser, body } = auth;
       const result = await db.createMatch({
         ...body,
         addedBy: { userId: authUser.id, name: authUser.name },
@@ -815,15 +999,45 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         sendJson(res, result.status, { error: result.error, code: result.code });
         return true;
       }
-      await sendMutationState(res, 201, { match: result.match }, db, options, 'match:created');
+      await sendMutationState(
+        res,
+        201,
+        { match: result.match },
+        db,
+        options,
+        'match:created',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            matches: [result.match, ...raw.matches],
+            ...(result.resolvedChallengeIds?.length
+              ? {
+                  challenges: raw.challenges.map((c) =>
+                    result.resolvedChallengeIds.includes(c.id)
+                      ? {
+                          ...c,
+                          status: 'completed',
+                          acceptanceStatus: 'accepted',
+                          matchId: result.match.id,
+                          resolvedAt: result.resolvedAt,
+                        }
+                      : c,
+                  ),
+                }
+              : {}),
+          }),
+        },
+      );
       return true;
     }
 
     if (pathname === '/api/matches/reset' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
-      if (body.confirm !== true) {
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      if (auth.body.confirm !== true) {
         sendJson(res, 400, { error: 'Confirmação explícita obrigatória para zerar partidas.' });
         return true;
       }
@@ -835,20 +1049,21 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'matches:reset',
+        {},
+        req,
       );
       return true;
     }
 
     if (pathname === '/api/import' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
-      const result = await db.importSnapshot(body);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const result = await db.importSnapshot(auth.body);
       if (result.error) {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
-      await sendMutationState(res, 200, result, db, options, 'snapshot:imported');
+      await sendMutationState(res, 200, result, db, options, 'snapshot:imported', {}, req);
       return true;
     }
 
@@ -860,15 +1075,30 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
-        const authUser = await requireAuthenticatedUser(req, res, db);
-        if (!authUser) return true;
-        const body = await readJsonBody(req);
-        const result = await db.updateMatch(id, body);
+        const auth = await authenticateAndReadJson(req, res, db);
+        if (!auth) return true;
+        const result = await db.updateMatch(id, auth.body);
         if (result.error) {
           sendJson(res, result.status, { error: result.error, code: result.code });
           return true;
         }
-        await sendMutationState(res, 200, { match: result.match }, db, options, 'match:updated');
+        await sendMutationState(
+          res,
+          200,
+          { match: result.match },
+          db,
+          options,
+          'match:updated',
+          {},
+          req,
+          {
+            result,
+            rawMutator: (raw) => ({
+              ...raw,
+              matches: raw.matches.map((m) => (m.id === result.match.id ? result.match : m)),
+            }),
+          },
+        );
         return true;
       }
 
@@ -880,7 +1110,23 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           sendJson(res, result.status, { error: result.error });
           return true;
         }
-        await sendMutationState(res, 200, { deleted: result.deleted }, db, options, 'match:deleted');
+        await sendMutationState(
+          res,
+          200,
+          { deleted: result.deleted },
+          db,
+          options,
+          'match:deleted',
+          {},
+          req,
+          {
+            result,
+            rawMutator: (raw) => ({
+              ...raw,
+              matches: raw.matches.filter((m) => m.id !== result.deleted.id),
+            }),
+          },
+        );
         return true;
       }
     }
@@ -904,9 +1150,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/doubles-matches' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const { authUser, body } = auth;
       const result = await db.createDoublesMatch({
         ...body,
         addedBy: { userId: authUser.id, name: authUser.name },
@@ -922,15 +1168,24 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'doubles:created',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            doublesMatches: [result.doublesMatch, ...raw.doublesMatches],
+            ...(result.teamNames ? { teamNames: result.teamNames } : {}),
+          }),
+        },
       );
       return true;
     }
 
     if (pathname === '/api/doubles-matches/reset' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
-      if (body.confirm !== true) {
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      if (auth.body.confirm !== true) {
         sendJson(res, 400, {
           error: 'Confirmação explícita obrigatória para zerar partidas de duplas.',
         });
@@ -944,6 +1199,8 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'doubles:reset',
+        {},
+        req,
       );
       return true;
     }
@@ -955,10 +1212,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
       if (method === 'PATCH' || method === 'PUT') {
-        const authUser = await requireAuthenticatedUser(req, res, db);
-        if (!authUser) return true;
-        const body = await readJsonBody(req);
-        const result = await db.updateDoublesMatch(id, body);
+        const auth = await authenticateAndReadJson(req, res, db);
+        if (!auth) return true;
+        const result = await db.updateDoublesMatch(id, auth.body);
         if (result.error) {
           sendJson(res, result.status, { error: result.error, code: result.code });
           return true;
@@ -970,6 +1226,18 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           db,
           options,
           'doubles:updated',
+          {},
+          req,
+          {
+            result,
+            rawMutator: (raw) => ({
+              ...raw,
+              doublesMatches: raw.doublesMatches.map((m) =>
+                m.id === result.doublesMatch.id ? result.doublesMatch : m,
+              ),
+              ...(result.teamNames ? { teamNames: result.teamNames } : {}),
+            }),
+          },
         );
         return true;
       }
@@ -988,6 +1256,15 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
           db,
           options,
           'doubles:deleted',
+          {},
+          req,
+          {
+            result,
+            rawMutator: (raw) => ({
+              ...raw,
+              doublesMatches: raw.doublesMatches.filter((m) => m.id !== result.deleted.id),
+            }),
+          },
         );
         return true;
       }
@@ -1000,9 +1277,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/challenges' && method === 'POST') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const { authUser, body } = auth;
       const result = await db.createChallenge({
         ...body,
         addedBy: { userId: authUser.id, name: authUser.name },
@@ -1018,6 +1295,15 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'challenge:created',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            challenges: [result.challenge, ...raw.challenges],
+          }),
+        },
       );
       return true;
     }
@@ -1029,9 +1315,9 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         sendJson(res, 400, { error: 'ID de desafio inválido.' });
         return true;
       }
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const { authUser, body } = auth;
       const result = await db.betOnChallenge(id, {
         winnerId: body.winnerId,
         voter: {
@@ -1052,6 +1338,17 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'challenge:bet',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            challenges: raw.challenges.map((c) =>
+              c.id === result.challenge.id ? result.challenge : c,
+            ),
+          }),
+        },
       );
       return true;
     }
@@ -1068,12 +1365,23 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         sendJson(res, 400, { error: 'ID de desafio inválido.' });
         return true;
       }
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const currentChallenge =
-        typeof db.getChallengeById === 'function'
-          ? await db.getChallengeById(id)
-          : (await db.listChallenges()).find((c) => c.id === id);
+      const hasMetaLoader = typeof db.loadChallengeWithMeta === 'function';
+      const [authUser, loaded] = await Promise.all([
+        resolveAuthenticatedUser(req, db),
+        hasMetaLoader
+          ? db.loadChallengeWithMeta(id)
+          : typeof db.getChallengeById === 'function'
+            ? db.getChallengeById(id)
+            : db.listChallenges().then((list) => list.find((c) => c.id === id) || null),
+      ]);
+      if (!authUser) {
+        sendJson(res, 401, {
+          error: 'Faça login com seu nome e e-mail para fazer alterações.',
+          code: 'AUTH_REQUIRED',
+        });
+        return true;
+      }
+      const currentChallenge = hasMetaLoader ? loaded?.challenge : loaded;
       if (!currentChallenge) {
         sendJson(res, 404, { error: 'Desafio não encontrado.' });
         return true;
@@ -1091,10 +1399,11 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
       const responder = { userId: authUser.id, name: authUser.name };
+      const callOpts = hasMetaLoader ? { preloaded: loaded } : undefined;
       const result =
         action === 'accept'
-          ? await db.acceptChallenge(id, responder)
-          : await db.declineChallenge(id, responder);
+          ? await db.acceptChallenge(id, responder, callOpts)
+          : await db.declineChallenge(id, responder, callOpts);
       if (result.error) {
         sendJson(res, result.status, { error: result.error });
         return true;
@@ -1106,6 +1415,17 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         action === 'accept' ? 'challenge:accepted' : 'challenge:declined',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            challenges: raw.challenges.map((c) =>
+              c.id === result.challenge.id ? result.challenge : c,
+            ),
+          }),
+        },
       );
       return true;
     }
@@ -1131,6 +1451,17 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'challenge:cancelled',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            challenges: raw.challenges.map((c) =>
+              c.id === result.challenge.id ? result.challenge : c,
+            ),
+          }),
+        },
       );
       return true;
     }
@@ -1161,15 +1492,23 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'challenge:deleted',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            challenges: raw.challenges.filter((c) => c.id !== result.deleted.id),
+          }),
+        },
       );
       return true;
     }
 
     if (pathname === '/api/settings' && method === 'PATCH') {
-      const authUser = await requireAuthenticatedUser(req, res, db);
-      if (!authUser) return true;
-      const body = await readJsonBody(req);
-      const result = await db.updateSettings(body);
+      const auth = await authenticateAndReadJson(req, res, db);
+      if (!auth) return true;
+      const result = await db.updateSettings(auth.body);
       if (result.error) {
         sendJson(res, result.status, { error: result.error });
         return true;
@@ -1181,6 +1520,15 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         db,
         options,
         'settings:updated',
+        {},
+        req,
+        {
+          result,
+          rawMutator: (raw) => ({
+            ...raw,
+            settings: result.settings,
+          }),
+        },
       );
       return true;
     }
