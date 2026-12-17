@@ -238,7 +238,7 @@ export function openDoublesMatchModal({
 
     if (s1 === null || s2 === null) {
       statusBanner.className = 'rule-status-banner is-warn';
-      statusBanner.textContent = `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin} pts).`;
+      statusBanner.textContent = `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin}${currentSettings.pointsToWin < 11 ? ' ou 11' : ''} pts).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -378,7 +378,7 @@ export function openDoublesMatchModal({
           : `Vitória = ${winPoints} pts`;
     scoreLabel1.textContent = teamNameVal1OrDefault();
     scoreLabel2.textContent = teamNameVal2OrDefault();
-    ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
+    ruleHint.textContent = `Partida até ${currentSettings.pointsToWin}${currentSettings.pointsToWin < 11 ? ' ou 11' : ''} pts • ${
       currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
     } • ${ptsLabel}`;
 

@@ -206,7 +206,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
       statusBanner.className = 'rule-status-banner is-warn';
       statusBanner.textContent = isChallenge
         ? '⚔️ Desafio aceito! Vitória +5 pts • Derrota -1 pt — use + / − ou digite o placar.'
-        : `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin} pts).`;
+        : `Marque os pontos com + / − ao vivo ou digite (partida até ${currentSettings.pointsToWin}${currentSettings.pointsToWin < 11 ? ' ou 11' : ''} pts).`;
       saveBtn.disabled = true;
       saveBtn.textContent = match ? 'Salvar Alterações' : 'Salvar Placar';
       return;
@@ -314,7 +314,7 @@ export function openMatchModal({ modalRoot, state, options = {}, onSuccess, onTo
         : lossPoints > 0
           ? `V +${winPoints} pts / J +${lossPoints} pt`
           : `Vitória = ${winPoints} pts`;
-    ruleHint.textContent = `Partida até ${currentSettings.pointsToWin} pts • ${
+    ruleHint.textContent = `Partida até ${currentSettings.pointsToWin}${currentSettings.pointsToWin < 11 ? ' ou 11' : ''} pts • ${
       currentSettings.winByTwo ? 'Vai a 2 no empate' : 'Direto'
     } • ${ptsLabel}`;
 

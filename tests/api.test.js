@@ -157,6 +157,24 @@ test('seeds all 7 initial players, supports full player & match CRUD, and persis
     assert.equal(match1.body.state.standings[1].championshipPoints, 1);
     assert.equal(match1.body.state.standings[0].pointDiff, 3);
 
+    // Matches that went up to 11 points are accepted even under default 7-point direct settings
+    const matchTo11 = await apiFetch(ctx.baseUrl, '/api/matches', {
+      method: 'POST',
+      headers: auth.headers,
+      body: JSON.stringify({
+        player1Id: aneska.id,
+        player2Id: gabriel.id,
+        score1: 11,
+        score2: 9,
+      }),
+    });
+    assert.equal(matchTo11.status, 201);
+    const delMatchTo11 = await apiFetch(ctx.baseUrl, `/api/matches/${matchTo11.body.match.id}`, {
+      method: 'DELETE',
+      headers: auth.headers,
+    });
+    assert.equal(delMatchTo11.status, 200);
+
     // Edit match1 so Harlen wins 7x5 instead
     const editedMatch = await apiFetch(ctx.baseUrl, `/api/matches/${match1.body.match.id}`, {
       method: 'PATCH',

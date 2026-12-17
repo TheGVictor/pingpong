@@ -320,43 +320,47 @@ export function validateMatchInput({ player1Id, player2Id, score1, score2, setti
     };
   }
 
-  if (!winByTwo) {
-    if (maxScore > target && minScore >= target - 1 && maxScore - minScore === 2) {
-      return {
-        valid: false,
-        code: 'RULE_MISMATCH_WIN_BY_TWO',
-        message: `Regra atual fecha em ${target} direto. Ative "Vai a 2" para registrar ${s1} × ${s2}.`,
-      };
-    }
-    if (maxScore !== target) {
-      return {
-        valid: false,
-        code: 'INVALID_TARGET_SCORE',
-        message: `Na regra atual, o vencedor fecha exatamente em ${target} pontos (ex.: ${target} × ${Math.min(minScore, target - 1)}).`,
-      };
-    }
-  } else {
-    if (minScore < target - 1 && maxScore !== target) {
-      return {
-        valid: false,
-        code: 'INVALID_TARGET_SCORE',
-        message: `Quando o adversário faz menos de ${target - 1} pontos, o vencedor fecha em ${target}.`,
-      };
-    }
-    if (minScore >= target - 1) {
-      if (maxScore === target && minScore === target - 1) {
+  const isAltElevenTarget = target < 11 && maxScore === 11 && minScore < 11;
+
+  if (!isAltElevenTarget) {
+    if (!winByTwo) {
+      if (maxScore > target && minScore >= target - 1 && maxScore - minScore === 2) {
         return {
           valid: false,
-          code: 'RULE_MISMATCH_DIRECT_SEVEN',
-          message: `Com "Vai a 2" ativo, ${target} × ${target - 1} não encerra. Desative "Vai a 2" para aceitar ${s1} × ${s2}.`,
+          code: 'RULE_MISMATCH_WIN_BY_TWO',
+          message: `Regra atual fecha em ${target} direto. Ative "Vai a 2" para registrar ${s1} × ${s2}.`,
         };
       }
-      if (maxScore - minScore !== 2) {
+      if (maxScore !== target) {
         return {
           valid: false,
-          code: 'WIN_BY_TWO_REQUIRED',
-          message: `Empate em ${target - 1} × ${target - 1}: é preciso abrir 2 pontos de vantagem.`,
+          code: 'INVALID_TARGET_SCORE',
+          message: `Na regra atual, o vencedor fecha em ${target}${target < 11 ? ' (ou até 11)' : ''} pontos (ex.: ${target} × ${Math.min(minScore, target - 1)}).`,
         };
+      }
+    } else {
+      if (minScore < target - 1 && maxScore !== target) {
+        return {
+          valid: false,
+          code: 'INVALID_TARGET_SCORE',
+          message: `Quando o adversário faz menos de ${target - 1} pontos, o vencedor fecha em ${target}${target < 11 ? ' (ou até 11)' : ''}.`,
+        };
+      }
+      if (minScore >= target - 1) {
+        if (maxScore === target && minScore === target - 1) {
+          return {
+            valid: false,
+            code: 'RULE_MISMATCH_DIRECT_SEVEN',
+            message: `Com "Vai a 2" ativo, ${target} × ${target - 1} não encerra. Desative "Vai a 2" para aceitar ${s1} × ${s2}.`,
+          };
+        }
+        if (maxScore - minScore !== 2) {
+          return {
+            valid: false,
+            code: 'WIN_BY_TWO_REQUIRED',
+            message: `Empate em ${target - 1} × ${target - 1}: é preciso abrir 2 pontos de vantagem.`,
+          };
+        }
       }
     }
   }

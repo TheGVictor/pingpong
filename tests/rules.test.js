@@ -26,7 +26,7 @@ import {
 } from '../public/js/domain.js';
 import { evaluateMatchPreview } from '../public/js/format.js';
 
-test('validateMatchInput accepts standard 7-point match results (direct 7)', () => {
+test('validateMatchInput accepts standard 7-point match results (direct 7) and sets up to 11 points', () => {
   const res1 = validateMatchInput({ player1Id: 1, player2Id: 2, score1: 7, score2: 4 });
   assert.equal(res1.valid, true);
   assert.equal(res1.winnerId, 1);
@@ -34,6 +34,35 @@ test('validateMatchInput accepts standard 7-point match results (direct 7)', () 
   const res2 = validateMatchInput({ player1Id: 1, player2Id: 2, score1: 6, score2: 7 });
   assert.equal(res2.valid, true);
   assert.equal(res2.winnerId, 2);
+
+  // Matches played up to 11 points must always be allowed in both direct and winByTwo modes
+  for (const [s1, s2] of [
+    [11, 0],
+    [11, 5],
+    [8, 11],
+    [11, 9],
+    [10, 11],
+  ]) {
+    assert.equal(
+      validateMatchInput({ player1Id: 1, player2Id: 2, score1: s1, score2: s2, settings: DEFAULT_SETTINGS }).valid,
+      true,
+    );
+    assert.equal(
+      validateMatchInput({
+        player1Id: 1,
+        player2Id: 2,
+        score1: s1,
+        score2: s2,
+        settings: { ...DEFAULT_SETTINGS, winByTwo: true },
+      }).valid,
+      true,
+    );
+    assert.equal(
+      evaluateMatchPreview({ player1Id: 1, player2Id: 2, score1: s1, score2: s2, settings: DEFAULT_SETTINGS })
+        .valid,
+      true,
+    );
+  }
 });
 
 test('validateMatchInput rejects invalid scores, ties, and same player', () => {
