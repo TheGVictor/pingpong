@@ -1374,6 +1374,22 @@ export function buildChampionshipSnapshot({
   };
 }
 
+export function playerNamesShareIdentity(nameA, nameB) {
+  const keyA = toNameKey(nameA);
+  const keyB = toNameKey(nameB);
+  if (!keyA || !keyB) return false;
+  if (keyA === keyB) return true;
+  const partsA = keyA.split(' ');
+  const partsB = keyB.split(' ');
+  if (partsA.length === 1 && partsA[0].length >= 3) {
+    return partsB[0] === partsA[0] || partsB[partsB.length - 1] === partsA[0];
+  }
+  if (partsB.length === 1 && partsB[0].length >= 3) {
+    return partsA[0] === partsB[0] || partsA[partsA.length - 1] === partsB[0];
+  }
+  return false;
+}
+
 export function findMatchingPlayerForName(name, players = [], claimedPlayerIds = []) {
   const clean = toNameKey(name);
   if (!clean) return null;

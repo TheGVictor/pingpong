@@ -689,3 +689,85 @@ test('prevents second Bruno from conflicting with or hijacking existing Bruno Gr
     await ctx.close();
   }
 });
+
+test('PATCH /api/auth/profile blocks linking/overwriting another player card (claimed or distinct full name)', async () => {
+  const ctx = await startTestServer();
+  try {
+    const initial = await apiFetch(ctx.baseUrl, '/api/state');
+    const brunoGrun = initial.body.players.find((p) => p.name === 'Bruno Grun');
+    assert.ok(brunoGrun);
+
+    // 1. Bruno Bucci signs in and creates his own card
+    const bucciAuth = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bruno Bucci', email: 'bruno.bucci@test.local' }),
+    });
+    assert.equal(bucciAuth.status, 201);
+    assert.equal(bucciAuth.body.user.linkedPlayerId, null);
+
+    // 2. Trying to link unclaimed Bruno Grun via PATCH /api/auth/profile is blocked (409)
+    const hijackUnclaimed = await apiFetch(ctx.baseUrl, '/api/auth/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${bucciAuth.body.token}` },
+      body: JSON.stringify({
+        name: 'Bruno Bucci',
+        linkedPlayerId: brunoGrun.id,
+        syncPlayerProfile: true,
+      }),
+    });
+    assert.equal(hijackUnclaimed.status, 409);
+
+    // Verify Bruno Grun remained intact and unclaimed so the real Bruno Grun can claim it
+    const afterAttempt = await apiFetch(ctx.baseUrl, '/api/state');
+    const preservedGrun = afterAttempt.body.players.find((p) => p.id === brunoGrun.id);
+    assert.equal(preservedGrun?.name, 'Bruno Grun');
+
+    const grunAuth = await apiFetch(ctx.baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Bruno Grun', email: 'bruno.grun@test.local' }),
+    });
+    assert.equal(grunAuth.status, 201);
+    assert.equal(grunAuth.body.user.linkedPlayerId, brunoGrun.id);
+
+    // 3. Trying to link already-claimed Bruno Grun returns 409 claimed error
+    const hijackClaimed = await apiFetch(ctx.baseUrl, '/api/auth/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${bucciAuth.body.token}` },
+      body: JSON.stringify({
+        name: 'Bruno Bucci',
+        linkedPlayerId: brunoGrun.id,
+        syncPlayerProfile: true,
+      }),
+    });
+    assert.equal(hijackClaimed.status, 409);
+    assert.match(hijackClaimed.body.error, /vinculado a outra conta/i);
+
+    // 4. Bruno Bucci creates and links his own separate player card safely
+    const createBucci = await apiFetch(ctx.baseUrl, '/api/players', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bucciAuth.body.token}` },
+      body: JSON.stringify({ name: 'Bruno Bucci' }),
+    });
+    assert.equal(createBucci.status, 201);
+    const bucciPlayer = createBucci.body.player;
+    assert.ok(bucciPlayer?.id);
+
+    const linkOwn = await apiFetch(ctx.baseUrl, '/api/auth/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${bucciAuth.body.token}` },
+      body: JSON.stringify({
+        name: 'Bruno Bucci',
+        linkedPlayerId: bucciPlayer.id,
+        syncPlayerProfile: true,
+      }),
+    });
+    assert.equal(linkOwn.status, 200);
+    assert.equal(linkOwn.body.user.linkedPlayerId, bucciPlayer.id);
+
+    const finalState = await apiFetch(ctx.baseUrl, '/api/state');
+    assert.equal(finalState.body.players.find((p) => p.id === brunoGrun.id)?.name, 'Bruno Grun');
+    assert.equal(finalState.body.players.find((p) => p.id === bucciPlayer.id)?.name, 'Bruno Bucci');
+  } finally {
+    await ctx.close();
+  }
+});

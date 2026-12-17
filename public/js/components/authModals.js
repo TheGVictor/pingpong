@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { compareNamesPt } from '../domain.js';
+import { compareNamesPt, toNameKey } from '../domain.js';
 import { escapeHtml, getFirstName, renderAvatar } from '../format.js';
 import { createModalHost, setFormLoading } from './modalHost.js';
 import { openPhotoCropModal } from './photoCropper.js';
@@ -328,9 +328,16 @@ export function openMyProfileModal({
   syncPreview();
   nameInput.addEventListener('input', syncPreview);
 
+  const originalLinkedId = user?.linkedPlayerId ? Number(user.linkedPlayerId) : null;
   linkSelect.addEventListener('change', () => {
     linkedPlayerId = linkSelect.value ? Number(linkSelect.value) : null;
     syncToggleRow.style.display = linkedPlayerId ? '' : 'none';
+    if (linkedPlayerId && syncCheckbox) {
+      const targetPlayer = findLinkedPlayer();
+      const sameExisting = originalLinkedId && linkedPlayerId === originalLinkedId;
+      const sameName = targetPlayer && toNameKey(targetPlayer.name) === toNameKey(nameInput.value);
+      syncCheckbox.checked = Boolean(sameExisting || sameName);
+    }
     syncPreview();
   });
 

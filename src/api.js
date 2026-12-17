@@ -685,15 +685,52 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         nextPhotoUrl = checkedPhoto.photoUrl;
       }
 
-      let nextLinkedPlayerId = currentUser.linkedPlayerId ?? null;
+      const prevLinkedPlayerId = currentUser.linkedPlayerId
+        ? Number(currentUser.linkedPlayerId)
+        : null;
+      let nextLinkedPlayerId = prevLinkedPlayerId;
+      let linkedPlayerTarget = null;
       if (body.linkedPlayerId !== undefined) {
         if (body.linkedPlayerId) {
-          const targetPlayer = await db.getPlayerById(Number(body.linkedPlayerId));
+          const targetId = Number(body.linkedPlayerId);
+          if (!Number.isInteger(targetId) || targetId <= 0) {
+            sendJson(res, 400, { error: 'Jogador vinculado inválido.' });
+            return true;
+          }
+          const targetPlayer = await db.getPlayerById(targetId);
           if (!targetPlayer) {
             sendJson(res, 404, { error: 'Jogador vinculado não encontrado.' });
             return true;
           }
+          if (targetPlayer.id !== prevLinkedPlayerId) {
+            if (typeof db.getClaimedPlayerIds === 'function') {
+              const claimedIds = await db.getClaimedPlayerIds();
+              const claimedSet =
+                claimedIds instanceof Set
+                  ? claimedIds
+                  : new Set((Array.isArray(claimedIds) ? claimedIds : []).map(Number));
+              if (claimedSet.has(Number(targetPlayer.id))) {
+                sendJson(res, 409, {
+                  error: 'Este perfil de jogador já está vinculado a outra conta.',
+                });
+                return true;
+              }
+            }
+            const nextWords = normalizeName(nextName).split(' ').filter(Boolean);
+            const targetWords = normalizeName(targetPlayer.name).split(' ').filter(Boolean);
+            const targetMatchesAccount =
+              nameMatchesAccount(nextName, targetPlayer.name) ||
+              nameMatchesAccount(targetPlayer.name, nextName);
+            if (nextWords.length >= 2 && targetWords.length >= 2 && !targetMatchesAccount) {
+              sendJson(res, 409, {
+                error:
+                  'Este jogador tem outro nome completo. Crie seu próprio jogador na Home ou use seu nome correspondente.',
+              });
+              return true;
+            }
+          }
           nextLinkedPlayerId = targetPlayer.id;
+          linkedPlayerTarget = targetPlayer;
         } else {
           nextLinkedPlayerId = null;
         }
@@ -715,19 +752,31 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       let playerSyncError = '';
       let syncedPlayerResult = null;
       if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
-        const playerPatch = {};
-        if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
-        if (body.name !== undefined) playerPatch.name = nextName;
-        if (Object.keys(playerPatch).length > 0) {
-          const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
-            ...playerPatch,
-            addedBy: { userId: updatedUser.id, name: updatedUser.name },
-          });
-          if (!resPlayer.error) {
-            syncedPlayerUpdated = true;
-            syncedPlayerResult = resPlayer;
-          } else {
-            playerSyncError = resPlayer.error;
+        const isSameLinkedPlayer =
+          Boolean(prevLinkedPlayerId) && Number(updatedUser.linkedPlayerId) === prevLinkedPlayerId;
+        const matchesTargetIdentity = Boolean(
+          linkedPlayerTarget &&
+            (nameMatchesAccount(nextName, linkedPlayerTarget.name) ||
+              nameMatchesAccount(linkedPlayerTarget.name, nextName)),
+        );
+        if (!isSameLinkedPlayer && !matchesTargetIdentity) {
+          playerSyncError =
+            'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
+        } else {
+          const playerPatch = {};
+          if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
+          if (body.name !== undefined) playerPatch.name = nextName;
+          if (Object.keys(playerPatch).length > 0) {
+            const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
+              ...playerPatch,
+              addedBy: { userId: updatedUser.id, name: updatedUser.name },
+            });
+            if (!resPlayer.error) {
+              syncedPlayerUpdated = true;
+              syncedPlayerResult = resPlayer;
+            } else {
+              playerSyncError = resPlayer.error;
+            }
           }
         }
       }

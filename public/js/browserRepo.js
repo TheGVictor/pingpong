@@ -2,6 +2,7 @@ import {
   buildChampionshipSnapshot,
   findMatchingPlayerForName,
   normalizeName,
+  playerNamesShareIdentity,
   sanitizePhotoUrl,
 } from './domain.js';
 import { createJsonStateStore } from './jsonStore.js';
@@ -231,12 +232,46 @@ export function createBrowserStore() {
       nextPhoto = checkedPhoto.photoUrl;
     }
 
-    const nextLinked =
-      payload.linkedPlayerId !== undefined
-        ? payload.linkedPlayerId
-          ? Number(payload.linkedPlayerId)
-          : null
-        : current.linkedPlayerId ?? null;
+    const prevLinked = current.linkedPlayerId ? Number(current.linkedPlayerId) : null;
+    let nextLinked = prevLinked;
+    let linkedPlayerTarget = null;
+    if (payload.linkedPlayerId !== undefined) {
+      if (payload.linkedPlayerId) {
+        const targetId = Number(payload.linkedPlayerId);
+        const players = await repo.getPlayers();
+        const targetPlayer = players.find((p) => Number(p.id) === targetId) || null;
+        if (!targetPlayer) {
+          const err = new Error('Jogador vinculado não encontrado.');
+          err.status = 404;
+          throw err;
+        }
+        if (targetId !== prevLinked) {
+          const claimedIds = await repo.getClaimedPlayerIds();
+          if (claimedIds.includes(targetId)) {
+            const err = new Error('Este perfil de jogador já está vinculado a outra conta.');
+            err.status = 409;
+            throw err;
+          }
+          const nextWords = normalizeName(nextName).split(' ').filter(Boolean);
+          const targetWords = normalizeName(targetPlayer.name).split(' ').filter(Boolean);
+          if (
+            nextWords.length >= 2 &&
+            targetWords.length >= 2 &&
+            !playerNamesShareIdentity(nextName, targetPlayer.name)
+          ) {
+            const err = new Error(
+              'Este jogador tem outro nome completo. Crie seu próprio jogador na Home ou use seu nome correspondente.',
+            );
+            err.status = 409;
+            throw err;
+          }
+        }
+        nextLinked = targetPlayer.id;
+        linkedPlayerTarget = targetPlayer;
+      } else {
+        nextLinked = null;
+      }
+    }
 
     const updated = await repo.upsertUser(
       {
@@ -252,7 +287,19 @@ export function createBrowserStore() {
     setSavedEmail(updated.email);
 
     let playerSyncError = '';
-    if (updated.linkedPlayerId && payload.syncPlayerProfile !== false) {
+    const isSameLinkedPlayer = Boolean(prevLinked) && Number(updated.linkedPlayerId) === prevLinked;
+    const matchesTargetIdentity = Boolean(
+      linkedPlayerTarget && playerNamesShareIdentity(nextName, linkedPlayerTarget.name),
+    );
+    if (
+      updated.linkedPlayerId &&
+      payload.syncPlayerProfile !== false &&
+      !isSameLinkedPlayer &&
+      !matchesTargetIdentity
+    ) {
+      playerSyncError =
+        'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
+    } else if (updated.linkedPlayerId && payload.syncPlayerProfile !== false) {
       const patch = {};
       if (payload.photoUrl !== undefined) patch.photoUrl = nextPhoto;
       if (payload.name !== undefined) patch.name = nextName;
