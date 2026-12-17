@@ -92,6 +92,9 @@ export function createModalHost(
   return { close };
 }
 
+const wasDisabledByContainer = new WeakMap();
+const prevButtonHtmlMap = new WeakMap();
+
 /**
  * Toggle unified visual loading feedback across a form/container, its inputs, and its active button.
  */
@@ -110,7 +113,7 @@ export function setFormLoading(
     typeof containerEl.querySelectorAll === 'function'
       ? Array.from(
           containerEl.querySelectorAll(
-            '.input, .duel-slot, .live-score-box, .live-score-input, .doubles-team-name-input, select, textarea',
+            '.input, .duel-slot, .simple-score-input, .doubles-team-name-input, select, textarea',
           ),
         )
       : [];
@@ -119,20 +122,20 @@ export function setFormLoading(
     containerEl.classList?.add('is-loading');
     containerEl.setAttribute?.('aria-busy', 'true');
 
+    const disabledSet = new Set();
     for (const el of controls) {
-      el.dataset = el.dataset || {};
-      if (el.disabled) el.dataset.wasDisabled = '1';
-      else delete el.dataset.wasDisabled;
+      if (el.disabled) disabledSet.add(el);
       el.disabled = true;
     }
+    wasDisabledByContainer.set(containerEl, disabledSet);
+
     for (const el of visualInputs) {
       el.classList?.add('is-input-loading');
     }
 
     if (button) {
-      button.dataset = button.dataset || {};
-      if (button.dataset.prevHtml === undefined) {
-        button.dataset.prevHtml = button.innerHTML ?? button.textContent ?? '';
+      if (!prevButtonHtmlMap.has(button)) {
+        prevButtonHtmlMap.set(button, button.innerHTML ?? button.textContent ?? '');
       }
       button.disabled = true;
       button.classList?.add('is-btn-loading');
@@ -144,10 +147,10 @@ export function setFormLoading(
   containerEl.classList?.remove('is-loading');
   containerEl.removeAttribute?.('aria-busy');
 
+  const prevDisabledSet = wasDisabledByContainer.get(containerEl);
+  wasDisabledByContainer.delete(containerEl);
   for (const el of controls) {
-    el.dataset = el.dataset || {};
-    el.disabled = Boolean(el.dataset.wasDisabled);
-    delete el.dataset.wasDisabled;
+    el.disabled = Boolean(prevDisabledSet?.has(el));
   }
   for (const el of visualInputs) {
     el.classList?.remove('is-input-loading');
@@ -155,10 +158,9 @@ export function setFormLoading(
 
   if (button) {
     button.classList?.remove('is-btn-loading');
-    button.dataset = button.dataset || {};
-    if (button.dataset.prevHtml !== undefined) {
-      button.innerHTML = button.dataset.prevHtml;
-      delete button.dataset.prevHtml;
+    if (prevButtonHtmlMap.has(button)) {
+      button.innerHTML = prevButtonHtmlMap.get(button);
+      prevButtonHtmlMap.delete(button);
     }
   }
 }

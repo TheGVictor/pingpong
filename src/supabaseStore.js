@@ -1141,7 +1141,12 @@ export function createSupabaseStore({ url, key }) {
       return val === undefined ? {} : { [k]: val };
     }
     try {
-      const inList = unique.map((k) => encodeURIComponent(k)).join(',');
+      const inList = unique
+        .map((k) => {
+          const clean = /^[A-Za-z0-9_-]+$/.test(k) ? k : `"${k.replace(/"/g, '\\"')}"`;
+          return encodeURIComponent(clean);
+        })
+        .join(',');
       const rows = await restRequest(`/settings?key=in.(${inList})&select=key,value`);
       const out = {};
       if (Array.isArray(rows)) {

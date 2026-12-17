@@ -1161,12 +1161,12 @@ test('setFormLoading locks inputs with loading shimmer/spinner and cleanly resto
   const makeMockEl = (tag, { disabled = false, innerHTML = '' } = {}) => {
     const classes = new Set();
     const attrs = new Map();
-    return {
+    const rawDataset = {};
+    const el = {
       tag,
       disabled,
       innerHTML,
       textContent: innerHTML,
-      dataset: {},
       classList: {
         add: (...names) => names.forEach((n) => classes.add(n)),
         remove: (...names) => names.forEach((n) => classes.delete(n)),
@@ -1177,6 +1177,12 @@ test('setFormLoading locks inputs with loading shimmer/spinner and cleanly resto
       getAttribute: (k) => attrs.get(k) ?? null,
       _classes: classes,
     };
+    Object.defineProperty(el, 'dataset', {
+      get() {
+        return rawDataset;
+      },
+    });
+    return el;
   };
 
   const inputEl = makeMockEl('input');

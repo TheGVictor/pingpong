@@ -4168,7 +4168,9 @@ body.modal-open {
   opacity: 0.78;
 }
 
-.is-loading .live-score-step {
+.is-loading .live-score-step,
+.is-loading .score-step-btn,
+.is-loading .score-reset-btn {
   opacity: 0.45;
   pointer-events: none;
 }

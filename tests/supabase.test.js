@@ -93,7 +93,7 @@ function createMockPostgrestServer() {
             keyFilter
               .slice(4, -1)
               .split(',')
-              .map((k) => decodeURIComponent(k.trim())),
+              .map((k) => decodeURIComponent(k.trim()).replace(/^"(.*)"$/, '$1')),
           );
           res.end(JSON.stringify(state.settings.filter((s) => wanted.has(s.key))));
           return;
@@ -613,7 +613,7 @@ test('Supabase store supports challenge accept/decline and +5/-1 scoring even on
           const keys = keyFilter
             .slice(4, -1)
             .split(',')
-            .map((k) => decodeURIComponent(k.trim()));
+            .map((k) => decodeURIComponent(k.trim()).replace(/^"(.*)"$/, '$1'));
           const rowsOut = [];
           for (const key of keys) {
             if (settingsMap.has(key)) {
@@ -841,6 +841,37 @@ test('Supabase save mutations use batched queries and revision-verified fast cac
     );
     // Cold/invalidated rebuild uses batched settings + tables (<= 12 HTTP calls vs 20+ previously)
     assert.ok(m3HttpCalls <= 12, `expected cold/batched save <= 12 HTTP calls, got ${m3HttpCalls}`);
+
+    // Cold container instance with special-character email preloads auth + saves match in 1 batched auth lookup
+    const enterColdRes = createMockResponse();
+    await vercelHandler(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/index.js?__route=auth/enter',
+        body: { name: 'Harlen Mendes', email: 'harlen.test+1@pingpong.com' },
+      }),
+      enterColdRes,
+    );
+    assert.equal(enterColdRes.status, 201);
+    const coldToken = enterColdRes.json().token;
+    const { handleApiRequest } = await import('../src/api.js');
+    const { createSupabaseStore } = await import('../src/supabaseStore.js');
+    const coldStore = createSupabaseStore({ url: `http://127.0.0.1:${port}`, key: 'sb_secret_test_key' });
+    const coldMatchRes = createMockResponse();
+    await handleApiRequest(
+      createMockRequest({
+        method: 'POST',
+        url: '/api/matches',
+        headers: { Authorization: `Bearer ${coldToken}` },
+        body: { player1Id: p1.id, player2Id: p2.id, score1: 7, score2: 5 },
+      }),
+      coldMatchRes,
+      new URL('/api/matches', 'https://pingpong.vercel.app'),
+      coldStore,
+    );
+    assert.equal(coldMatchRes.status, 201);
+    assert.equal(coldMatchRes.json().state.matches.length, 4);
+    assert.equal(coldMatchRes.json().match.addedByName, 'Harlen Mendes');
   } finally {
     if (prevUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = prevUrl;
