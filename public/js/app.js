@@ -485,7 +485,7 @@ function handleExpandPlayerPhoto(playerId) {
   openPhotoViewerModal({
     modalRoot: cropModalRoot,
     player,
-    readOnly: isSeasonFrozen(),
+    readOnly: false,
     initialIndex,
     subtitle:
       standing && standing.played > 0
@@ -966,6 +966,7 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
     state: appState,
     initialOpponentFilter,
     readOnly: isSeasonFrozen(),
+    photoReadOnly: false,
     onOpenRetrospective: (pid) => handleOpenRetrospective(appState, pid),
     onChallengePlayer: (pId) => handleOpenChallengeModal(pId),
     onPlayWithPlayer: (p1Id, p2Id) =>

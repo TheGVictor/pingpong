@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, INITIAL_PLAYERS, buildChampionshipSnapshot } from '..
 import { createSupabaseStore } from '../src/supabaseStore.js';
 import { buildEditionSuperlatives, buildPlayerRetrospective } from '../public/js/retrospective.js';
 import { createJsonStateStore } from '../public/js/jsonStore.js';
+import { createBrowserStore } from '../public/js/browserRepo.js';
 
 function createMemoryServer() {
   const db = createDatabase(':memory:');
@@ -669,4 +670,218 @@ test('GET /api/editions/:id hydrates compact archives and browser jsonStore free
   assert.equal((await store.listPlayers()).length, localPlayers.length);
   assert.equal((await store.getArchivedEditionById(1)).matches.length, 1);
   assert.equal((await store.getArchivedEditionById(1)).standings.length, localPlayers.length);
+});
+
+test('photo edits, swaps, and deletions remain allowed during season freeze across API, browserStore, and UI', async () => {
+  const samplePhoto = 'data:image/png;base64,iVBORw0KGgo=';
+  const secondPhoto = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4';
+
+  const srv = createMemoryServer();
+  const baseUrl = await srv.start();
+  try {
+    const auth = await apiFetch(baseUrl, '/api/auth/enter', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Gabriel Sancinetti', email: 'foto@pingpong.test' }),
+    });
+    assert.equal(auth.status, 201);
+    const headers = { Authorization: `Bearer ${auth.body.token}` };
+    const p1 = auth.body.state.players[0];
+    const p2 = auth.body.state.players[1];
+
+    srv.db.freezeSeason({
+      label: '1ª Edição • Dez/2026',
+      reopensAt: '2099-01-04T03:00:00.000Z',
+    });
+
+    // Pure photo update on player card succeeds while frozen
+    const photoUpdate = await apiFetch(baseUrl, `/api/players/${p2.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ photoUrl: samplePhoto }),
+    });
+    assert.equal(photoUpdate.status, 200);
+    assert.equal(photoUpdate.body.player.photoUrl, samplePhoto);
+    const hist = photoUpdate.body.state.players.find((p) => p.id === p2.id)?.photoHistory || [];
+    assert.equal(hist.length, 1);
+
+    // Non-photo or mixed player edits remain blocked (423 SEASON_FROZEN)
+    const blockedRename = await apiFetch(baseUrl, `/api/players/${p2.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ name: 'Novo Nome Bloqueado' }),
+    });
+    assert.equal(blockedRename.status, 423);
+    assert.equal(blockedRename.body.code, 'SEASON_FROZEN');
+
+    const blockedMixed = await apiFetch(baseUrl, `/api/players/${p2.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ name: 'Outro Nome', photoUrl: secondPhoto }),
+    });
+    assert.equal(blockedMixed.status, 423);
+    assert.equal(blockedMixed.body.code, 'SEASON_FROZEN');
+
+    // Deleting a photo from photo gallery succeeds while frozen
+    const delPhoto = await apiFetch(
+      baseUrl,
+      `/api/players/${p2.id}/photos/${encodeURIComponent(hist[0].id)}`,
+      { method: 'DELETE', headers },
+    );
+    assert.equal(delPhoto.status, 200);
+    assert.equal(delPhoto.body.player.photoUrl, '');
+
+    // Updating linked user profile photo via /api/auth/profile syncs photo to player card during freeze
+    const profilePhoto = await apiFetch(baseUrl, '/api/auth/profile', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        name: auth.body.user.name,
+        email: auth.body.user.email,
+        photoUrl: secondPhoto,
+        linkedPlayerId: p1.id,
+        syncPlayerProfile: true,
+      }),
+    });
+    assert.equal(profilePhoto.status, 200);
+    assert.equal(profilePhoto.body.playerSyncError, undefined);
+    assert.equal(
+      profilePhoto.body.state.players.find((p) => p.id === p1.id)?.photoUrl,
+      secondPhoto,
+    );
+  } finally {
+    await srv.close();
+  }
+
+  // Browser fallback store also allows photo updates/deletions while keeping name locked
+  const prevStorage = globalThis.localStorage;
+  const prevWinLocal = globalThis.window;
+  const mem = new Map();
+  const mockLocalStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  globalThis.localStorage = mockLocalStorage;
+  globalThis.window = { localStorage: mockLocalStorage };
+  try {
+    const bs = createBrowserStore();
+    const enter = await bs.enterAuth({ name: 'Gabriel Sancinetti', email: 'localfoto@pingpong.test' });
+    const rawKey = [...mem.keys()].find((k) => String(mem.get(k)).includes('"players"'));
+    assert.ok(rawKey);
+    const parsed = JSON.parse(mem.get(rawKey));
+    parsed.seasonConfig = {
+      currentEdition: 1,
+      currentEditionLabel: '1ª Edição • Dez/2026',
+      isFrozen: true,
+      freezeStartedAt: '2026-12-22T17:00:00.000Z',
+      reopensAt: '2099-01-04T03:00:00.000Z',
+      rolloverCompletedAt: null,
+      startedAt: '2026-12-01T12:00:00.000Z',
+    };
+    mem.set(rawKey, JSON.stringify(parsed));
+
+    const updated = await bs.updatePlayer(enter.user.linkedPlayerId, { photoUrl: samplePhoto });
+    assert.equal(updated.player.photoUrl, samplePhoto);
+    await assert.rejects(
+      () => bs.updatePlayer(enter.user.linkedPlayerId, { name: 'Bloqueado Offline' }),
+      (err) => err?.code === 'SEASON_FROZEN',
+    );
+    const localHist = updated.state.players.find((p) => p.id === enter.user.linkedPlayerId)?.photoHistory || [];
+    const removed = await bs.deletePlayerPhoto(enter.user.linkedPlayerId, localHist[0].id);
+    assert.equal(removed.player.photoUrl, '');
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.window = prevWinLocal;
+  }
+
+  // UI modals expose photo edit controls on active frozen season, hide match writes, and lock archived editions
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = { scrollY: 0, scrollTo: () => {} };
+  globalThis.document = {
+    body: { classList: { contains: () => false, add: () => {}, remove: () => {} }, style: {} },
+    documentElement: { classList: { add: () => {}, remove: () => {} } },
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  try {
+    const { resolveSeasonTop3 } = await import('../public/js/components/seasonModals.js');
+    const { openPlayerHistoryModal } = await import('../public/js/components/modals.js');
+    const { openPhotoViewerModal } = await import('../public/js/components/photoCropper.js');
+
+    const baseState = buildChampionshipSnapshot({
+      settings: DEFAULT_SETTINGS,
+      players: [
+        { id: 1, name: 'Gabriel', color: '#0f4c81', photoUrl: secondPhoto, active: true },
+        { id: 2, name: 'Harlen', color: '#e65100', photoUrl: '', active: true },
+      ],
+      matches: [{ id: 1, player1Id: 1, player2Id: 2, score1: 7, score2: 3, playedAt: '2026-12-10T17:10:00Z' }],
+      season: {
+        currentEdition: 1,
+        currentEditionLabel: '1ª Edição • Dez/2026',
+        isFrozen: true,
+        reopensAt: '2099-01-04T03:00:00.000Z',
+        top3: [{ rank: 1, playerId: 1, name: 'Gabriel', color: '#0f4c81', photoUrl: samplePhoto, championshipPoints: 4 }],
+      },
+    });
+
+    assert.equal(resolveSeasonTop3(baseState)[0].photoUrl, secondPhoto);
+
+    const makeBox = () => {
+      const box = {
+        innerHTML: '',
+        hidden: true,
+        style: {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        querySelector: () => ({
+          innerHTML: '',
+          hidden: false,
+          style: {},
+          addEventListener: () => {},
+          querySelectorAll: () => [],
+        }),
+        querySelectorAll: () => [],
+      };
+      return box;
+    };
+
+    const viewerRoot = makeBox();
+    openPhotoViewerModal({
+      modalRoot: viewerRoot,
+      player: baseState.players[0],
+      readOnly: false,
+    });
+    assert.match(viewerRoot.innerHTML, /id="viewer-photo-file"/);
+    assert.match(viewerRoot.innerHTML, /Trocar foto/);
+
+    const activeHistoryRoot = makeBox();
+    openPlayerHistoryModal({
+      modalRoot: activeHistoryRoot,
+      cropModalRoot: makeBox(),
+      playerId: 1,
+      state: baseState,
+      readOnly: true,
+      photoReadOnly: false,
+      onPhotoUpdated: () => {},
+    });
+    assert.match(activeHistoryRoot.innerHTML, /id="history-avatar-file"/);
+    assert.match(activeHistoryRoot.innerHTML, /id="history-avatar-toggle-btn"/);
+    assert.equal(activeHistoryRoot.innerHTML.includes('id="profile-new-match-btn"'), false);
+
+    const archivedHistoryRoot = makeBox();
+    openPlayerHistoryModal({
+      modalRoot: archivedHistoryRoot,
+      cropModalRoot: makeBox(),
+      playerId: 1,
+      state: baseState,
+      readOnly: true,
+    });
+    assert.equal(archivedHistoryRoot.innerHTML.includes('id="history-avatar-file"'), false);
+    assert.equal(archivedHistoryRoot.innerHTML.includes('id="history-avatar-toggle-btn"'), false);
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
 });

@@ -900,6 +900,7 @@ export function openPlayerHistoryModal({
   state,
   initialOpponentFilter = '',
   readOnly = Boolean(state?.season?.isFrozen),
+  photoReadOnly,
   onPlayWithPlayer,
   onChallengePlayer,
   onEditMatch,
@@ -909,6 +910,9 @@ export function openPlayerHistoryModal({
   onToast,
   onClose,
 }) {
+  if (photoReadOnly === undefined) {
+    photoReadOnly = Boolean(readOnly && !onPhotoUpdated);
+  }
   const player = state.players.find((p) => p.id === playerId);
   if (!player) return;
 
@@ -934,7 +938,7 @@ export function openPlayerHistoryModal({
     ? String(initialOpponentFilter)
     : '';
 
-  const avatarTriggerHtml = readOnly
+  const avatarTriggerHtml = photoReadOnly
     ? `<div class="avatar-edit-trigger">${renderAvatar(player, 'avatar-xl')}</div>`
     : player.photoUrl
       ? `
@@ -971,7 +975,7 @@ export function openPlayerHistoryModal({
     `
       <div class="profile-modal-hero">
         ${avatarTriggerHtml}
-        ${!readOnly ? '<input type="file" id="history-avatar-file" accept="image/*" hidden />' : ''}
+        ${!photoReadOnly ? '<input type="file" id="history-avatar-file" accept="image/*" hidden />' : ''}
         <div class="profile-modal-title">
           <div class="profile-modal-name">${escapeHtml(player.name)}</div>
           <div class="profile-modal-meta">
@@ -979,7 +983,7 @@ export function openPlayerHistoryModal({
             ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
           </div>
           ${
-            !readOnly
+            !photoReadOnly
               ? `<div class="history-avatar-hint">${
                   player.photoUrl
                     ? 'Toque na foto para ampliar ou editar'
@@ -1219,6 +1223,7 @@ export function openPlayerHistoryModal({
       openPhotoViewerModal({
         modalRoot: cropModalRoot || modalRoot,
         player,
+        readOnly: photoReadOnly,
         subtitle: standing ? `${standing.rank}º lugar • ${standing.winRate}% vitórias` : '',
         onSavePhoto: saveCroppedPlayerPhoto,
         onDeletePhoto: async (photoId) => {

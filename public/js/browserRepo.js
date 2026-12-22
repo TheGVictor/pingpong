@@ -319,9 +319,10 @@ export function createBrowserStore() {
       playerSyncError =
         'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
     } else if (updated.linkedPlayerId && payload.syncPlayerProfile !== false) {
+      const seasonFrozen = isSeasonFrozenNow(await repo.getSeasonConfig());
       const patch = {};
       if (payload.photoUrl !== undefined) patch.photoUrl = nextPhoto;
-      if (payload.name !== undefined) patch.name = nextName;
+      if (!seasonFrozen && payload.name !== undefined) patch.name = nextName;
       if (Object.keys(patch).length > 0) {
         const resPlayer = await repo.updatePlayer(updated.linkedPlayerId, patch).catch((err) => ({
           error: err?.message || '',
@@ -373,18 +374,23 @@ export function createBrowserStore() {
       return { player: result.player, state: await buildState() };
     },
     async updatePlayer(id, payload) {
-      await assertSeasonMutable();
+      const keys = Object.keys(payload || {});
+      const isPhotoOnlyPatch =
+        keys.length > 0 && keys.every((key) => key === 'photoUrl') && payload.photoUrl !== undefined;
+      if (!isPhotoOnlyPatch) {
+        await assertSeasonMutable();
+      }
+      const safePayload = isPhotoOnlyPatch ? { photoUrl: payload.photoUrl } : payload;
       const me = await getAuthMe();
       const result = assertOk(
         await repo.updatePlayer(id, {
-          ...payload,
+          ...safePayload,
           addedBy: me.user ? { userId: me.user.id, name: me.user.name } : null,
         }),
       );
       return { player: result.player, state: await buildState() };
     },
     async deletePlayerPhoto(playerId, photoId) {
-      await assertSeasonMutable();
       const result = assertOk(await repo.deletePlayerPhoto(playerId, photoId));
       return { ...result, state: await buildState() };
     },

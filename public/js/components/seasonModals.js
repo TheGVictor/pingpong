@@ -21,7 +21,7 @@ export function resolveSeasonTop3(state) {
       playerId: entry.playerId,
       name: entry.name || player?.name || 'Jogador',
       color: entry.color || player?.color || '#0f4c81',
-      photoUrl: entry.photoUrl || player?.photoUrl || '',
+      photoUrl: player?.photoUrl || entry.photoUrl || '',
       championshipPoints: entry.championshipPoints ?? 0,
       wins: entry.wins ?? 0,
       losses: entry.losses ?? 0,

@@ -830,36 +830,35 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
         const currentSeason =
           typeof db.getSeasonConfig === 'function' ? await db.getSeasonConfig() : null;
-        if (currentSeason && isSeasonFrozenNow(currentSeason)) {
-          playerSyncError = 'Temporada congelada — alteração na conta salva.';
+        const seasonFrozen = Boolean(currentSeason && isSeasonFrozenNow(currentSeason));
+        const isSameLinkedPlayer =
+          Boolean(prevLinkedPlayerId) &&
+          Number(updatedUser.linkedPlayerId) === prevLinkedPlayerId;
+        const matchesTargetIdentity = Boolean(
+          linkedPlayerTarget &&
+            (nameMatchesAccount(nextName, linkedPlayerTarget.name) ||
+              nameMatchesAccount(linkedPlayerTarget.name, nextName)),
+        );
+        if (!isSameLinkedPlayer && !matchesTargetIdentity) {
+          playerSyncError =
+            'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
         } else {
-          const isSameLinkedPlayer =
-            Boolean(prevLinkedPlayerId) &&
-            Number(updatedUser.linkedPlayerId) === prevLinkedPlayerId;
-          const matchesTargetIdentity = Boolean(
-            linkedPlayerTarget &&
-              (nameMatchesAccount(nextName, linkedPlayerTarget.name) ||
-                nameMatchesAccount(linkedPlayerTarget.name, nextName)),
-          );
-          if (!isSameLinkedPlayer && !matchesTargetIdentity) {
-            playerSyncError =
-              'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
-          } else {
-            const playerPatch = {};
-            if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
-            if (body.name !== undefined) playerPatch.name = nextName;
-            if (Object.keys(playerPatch).length > 0) {
-              const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
-                ...playerPatch,
-                addedBy: { userId: updatedUser.id, name: updatedUser.name },
-              });
-              if (!resPlayer.error) {
-                syncedPlayerUpdated = true;
-                syncedPlayerResult = resPlayer;
-              } else {
-                playerSyncError = resPlayer.error;
-              }
+          const playerPatch = {};
+          if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
+          if (!seasonFrozen && body.name !== undefined) playerPatch.name = nextName;
+          if (Object.keys(playerPatch).length > 0) {
+            const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
+              ...playerPatch,
+              addedBy: { userId: updatedUser.id, name: updatedUser.name },
+            });
+            if (!resPlayer.error) {
+              syncedPlayerUpdated = true;
+              syncedPlayerResult = resPlayer;
+            } else {
+              playerSyncError = resPlayer.error;
             }
+          } else if (seasonFrozen) {
+            playerSyncError = 'Temporada congelada — alteração na conta salva.';
           }
         }
       }
@@ -1073,7 +1072,6 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       const restPath = pathname.slice('/api/players/'.length);
       const photosIdx = restPath.indexOf('/photos/');
       if (photosIdx !== -1 && method === 'DELETE') {
-        if (!(await ensureSeasonMutable(res, db))) return true;
         const playerId = parsePositiveId(restPath.slice(0, photosIdx));
         const photoId = decodeURIComponent(restPath.slice(photosIdx + '/photos/'.length));
         if (!playerId || !photoId) {
@@ -1107,14 +1105,19 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
-        if (!(await ensureSeasonMutable(res, db))) return true;
         const auth = await authenticateAndReadJson(req, res, db);
         if (!auth) return true;
         const { authUser, body } = auth;
-        const result = await db.updatePlayer(id, {
-          ...body,
-          addedBy: { userId: authUser.id, name: authUser.name },
-        });
+        const bodyKeys = Object.keys(body || {});
+        const isPhotoOnlyPatch =
+          bodyKeys.length > 0 &&
+          bodyKeys.every((key) => key === 'photoUrl') &&
+          body.photoUrl !== undefined;
+        if (!isPhotoOnlyPatch && !(await ensureSeasonMutable(res, db))) return true;
+        const updatePayload = isPhotoOnlyPatch
+          ? { photoUrl: body.photoUrl, addedBy: { userId: authUser.id, name: authUser.name } }
+          : { ...body, addedBy: { userId: authUser.id, name: authUser.name } };
+        const result = await db.updatePlayer(id, updatePayload);
         if (result.error) {
           sendJson(res, result.status, { error: result.error });
           return true;
