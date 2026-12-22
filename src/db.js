@@ -4,13 +4,19 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AVATAR_COLORS,
+  DEFAULT_REOPEN_AT_ISO,
+  DEFAULT_SEASON_CONFIG,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  buildEditionArchiveSnapshot,
   getTeamKey,
   normalizeName,
+  normalizeSeasonConfig,
   sanitizePhotoUrl,
   sanitizeTeamName,
+  shouldAutoRolloverSeason,
   toNameKey,
+  upsertEditionSummary,
   validateChallengeInput,
   validateDoublesMatchInput,
   validateMatchInput,
@@ -288,6 +294,7 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
   }
 
   function getRevision() {
+    processSeasonRolloverIfDue();
     const raw = getSetting('state_revision');
     return raw ? `sqlite:${raw}` : null;
   }
@@ -1244,6 +1251,160 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     return mapUserRow(row);
   }
 
+  function getSeasonConfig() {
+    const raw = getSetting('season_config');
+    if (!raw) return normalizeSeasonConfig(DEFAULT_SEASON_CONFIG);
+    try {
+      return normalizeSeasonConfig(JSON.parse(raw));
+    } catch {
+      return normalizeSeasonConfig(DEFAULT_SEASON_CONFIG);
+    }
+  }
+
+  function setSeasonConfig(patchOrConfig) {
+    const current = getSeasonConfig();
+    const next = normalizeSeasonConfig({ ...current, ...patchOrConfig });
+    setSetting('season_config', JSON.stringify(next));
+    bumpRevision();
+    return next;
+  }
+
+  function listArchivedEditions() {
+    const raw = getSetting('archived_editions_index');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function getArchivedEditionById(id) {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId <= 0) return null;
+    const raw = getSetting(`archived_edition:${numericId}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  function archiveCurrentEditionSnapshot(seasonCfg, endedAt = null) {
+    const edNum = Number(seasonCfg?.currentEdition) || 1;
+    const archive = buildEditionArchiveSnapshot({
+      editionNumber: edNum,
+      label: seasonCfg?.currentEditionLabel || `${edNum}ª Edição`,
+      startedAt: seasonCfg?.startedAt || null,
+      endedAt: endedAt || seasonCfg?.freezeStartedAt || new Date().toISOString(),
+      settings: getSettings(),
+      players: listPlayers(),
+      matches: listMatches(),
+      doublesMatches: listDoublesMatches(),
+      challenges: listChallenges(),
+      teamNames: getTeamNames(),
+    });
+    const nextIndex = upsertEditionSummary(listArchivedEditions(), archive);
+    setSetting(`archived_edition:${edNum}`, JSON.stringify(archive));
+    setSetting('archived_editions_index', JSON.stringify(nextIndex));
+    return { archive, nextIndex };
+  }
+
+  function clearOpenChallenges() {
+    const openRows = db.prepare("SELECT id FROM challenges WHERE status = 'open'").all();
+    if (!openRows.length) return 0;
+    const openIds = new Set(openRows.map((r) => String(r.id)));
+    db.prepare("DELETE FROM challenges WHERE status = 'open'").run();
+    const betsMap = { ...getChallengeBetsMap() };
+    let changed = false;
+    for (const key of openIds) {
+      if (key in betsMap) {
+        delete betsMap[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      setSetting('challenge_bets', JSON.stringify(betsMap));
+    }
+    bumpRevision();
+    return openRows.length;
+  }
+
+  function freezeSeason({
+    label,
+    reopensAt = DEFAULT_REOPEN_AT_ISO,
+    freezeStartedAt = new Date().toISOString(),
+    clearOpen = true,
+    archiveCurrent = true,
+  } = {}) {
+    db.exec('BEGIN');
+    try {
+      if (clearOpen) {
+        clearOpenChallenges();
+      }
+      const prev = getSeasonConfig();
+      const next = normalizeSeasonConfig({
+        ...prev,
+        currentEditionLabel: label || prev.currentEditionLabel || `${prev.currentEdition}ª Edição`,
+        isFrozen: true,
+        freezeStartedAt,
+        reopensAt,
+        rolloverCompletedAt: null,
+      });
+      if (archiveCurrent) {
+        archiveCurrentEditionSnapshot(next, freezeStartedAt);
+      }
+      setSetting('season_config', JSON.stringify(next));
+      bumpRevision();
+      db.exec('COMMIT');
+      return { season: next, archivedEditions: listArchivedEditions() };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function processSeasonRolloverIfDue(nowMs = Date.now()) {
+    const current = getSeasonConfig();
+    if (!shouldAutoRolloverSeason(current, nowMs)) {
+      return { rolledOver: false, season: current };
+    }
+    const nowIso = new Date(nowMs).toISOString();
+    db.exec('BEGIN');
+    try {
+      const fresh = getSeasonConfig();
+      if (!shouldAutoRolloverSeason(fresh, nowMs)) {
+        db.exec('COMMIT');
+        return { rolledOver: false, season: fresh };
+      }
+      const { archive } = archiveCurrentEditionSnapshot(fresh, fresh.freezeStartedAt || nowIso);
+      db.exec('DELETE FROM challenges');
+      db.exec('DELETE FROM matches');
+      db.exec('DELETE FROM doubles_matches');
+      setSetting('challenge_bets', '{}');
+      setSetting('doubles_team_names', '{}');
+      const nextEd = (Number(fresh.currentEdition) || 1) + 1;
+      const nextSeason = normalizeSeasonConfig({
+        currentEdition: nextEd,
+        currentEditionLabel: `${nextEd}ª Edição • ${new Date(nowMs).getFullYear()}`,
+        isFrozen: false,
+        freezeStartedAt: null,
+        reopensAt: null,
+        rolloverCompletedAt: nowIso,
+        startedAt: nowIso,
+      });
+      setSetting('season_config', JSON.stringify(nextSeason));
+      bumpRevision();
+      db.exec('COMMIT');
+      return { rolledOver: true, archivedEditionId: archive.id, season: nextSeason };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   function close() {
     db.close();
   }
@@ -1254,6 +1415,12 @@ export function createDatabase(dbPath = path.resolve(process.cwd(), 'data', 'pin
     getAuthSecretSeed,
     getSettings,
     updateSettings,
+    getSeasonConfig,
+    setSeasonConfig,
+    listArchivedEditions,
+    getArchivedEditionById,
+    freezeSeason,
+    processSeasonRolloverIfDue,
     listPlayers,
     getPlayerById,
     createPlayer,

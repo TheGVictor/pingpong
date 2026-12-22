@@ -14,6 +14,7 @@ import {
   openDoublesTeamModal,
 } from './components/doublesModals.js';
 import { renderDoublesView } from './components/doublesView.js';
+import { renderEditionsView } from './components/editionsView.js';
 import {
   createFlashCardsController,
   createMarqueeController,
@@ -32,6 +33,10 @@ import {
 import { openPhotoViewerModal } from './components/photoCropper.js';
 import { renderPeriodBar } from './components/periodBar.js';
 import { renderProfilesView } from './components/profilesView.js';
+import {
+  openRetrospectiveModal,
+  openTop3WinnerModal,
+} from './components/seasonModals.js';
 import { generateChampionshipFacts, generateDoublesFacts } from './facts.js';
 import { escapeHtml, getShortName, renderAvatar } from './format.js';
 import { buildFilteredViewState, PLAYER_SORT_OPTIONS } from './periodFilter.js';
@@ -48,8 +53,13 @@ const rulesBadgeBtn = document.getElementById('rules-badge-btn');
 const myProfileBtn = document.getElementById('open-my-profile-btn');
 const modeSinglesBtn = document.getElementById('mode-btn-singles');
 const modeDoublesBtn = document.getElementById('mode-btn-doubles');
+const modeEditionsBtn = document.getElementById('mode-btn-editions');
+const mobileFabBtn = document.getElementById('mobile-fab-match');
 const mobileFabLabel = document.getElementById('mobile-fab-label');
 const desktopNewMatchBtn = document.getElementById('desktop-new-match-btn');
+
+const SEEN_TOP3_STORAGE_PREFIX = 'pingpong:seen_top3:v1:';
+const seenTop3Memory = new Set();
 
 let appState = null;
 let currentUser = null;
@@ -69,6 +79,16 @@ let doublesUiState = {
   doublesSubTab: 'teams',
   doublesSearch: '',
   doublesSelectedPlayerId: null,
+};
+let editionsUiState = {
+  selectedEditionId: null,
+  subTab: 'ranking',
+  matchFilter: 'all',
+  searchQuery: '',
+  loadedEditions: new Map(),
+  loadingId: null,
+  error: '',
+  retryTick: 0,
 };
 
 function renderUserProfileButton() {
@@ -117,17 +137,78 @@ function showToast(message, isError = false) {
   }, 3200);
 }
 
+function isSeasonFrozen() {
+  return Boolean(appState?.season?.isFrozen);
+}
+
+function getTop3SeenStorageKey() {
+  const edNum = Number(appState?.season?.currentEdition) || 1;
+  const userKey = String(currentUser?.email || currentUser?.id || 'guest').toLowerCase();
+  return `${SEEN_TOP3_STORAGE_PREFIX}${edNum}:${userKey}`;
+}
+
+function hasSeenTop3Popup() {
+  const key = getTop3SeenStorageKey();
+  if (seenTop3Memory.has(key)) return true;
+  try {
+    return window.localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markTop3PopupSeen() {
+  const key = getTop3SeenStorageKey();
+  seenTop3Memory.add(key);
+  try {
+    window.localStorage.setItem(key, '1');
+  } catch {
+    // Ignore storage quota/restrictions cleanly.
+  }
+}
+
+function maybeShowTop3Popup() {
+  if (!appState || !currentUser || !isSeasonFrozen()) return false;
+  if (activeModal && !modalRoot.hidden) return false;
+  const hasPlayers = (appState.standings || []).some((s) => s.played > 0);
+  if (!hasPlayers) return false;
+  if (hasSeenTop3Popup()) return false;
+
+  markTop3PopupSeen();
+  const marker = { type: 'top3' };
+  activeModal = marker;
+  openTop3WinnerModal({
+    modalRoot,
+    state: appState,
+    currentUser,
+    onOpenRetrospective: (targetId) => handleOpenRetrospective(appState, targetId),
+    onOpenPlayerHistory: (pid) => handleOpenPlayerHistory(pid),
+    onClose: () => {
+      clearModalStateIfCurrent(marker);
+    },
+  });
+  return true;
+}
+
 function updateHeader() {
   if (!appState) return;
   const { settings } = appState;
+  const isFrozen = isSeasonFrozen();
   const target = Number(settings.pointsToWin ?? 7);
   const participation = Number(settings.pointsPerParticipation ?? 1);
   const overtimeLossBonus = Number(settings.overtimeLossBonus ?? 1);
   const winTotal = Number(settings.pointsPerWin ?? 3) + participation;
   const deuceTotal = participation + overtimeLossBonus;
-  const headerSig = `${settings.championshipName}|${target}|${winTotal}|${participation}|${deuceTotal}|${Boolean(settings.winByTwo)}`;
+  const headerSig = `${settings.championshipName}|${target}|${winTotal}|${participation}|${deuceTotal}|${Boolean(settings.winByTwo)}|${isFrozen}|${appState.season?.currentEditionLabel || ''}`;
   if (headerSig === lastHeaderSignature) return;
   lastHeaderSignature = headerSig;
+
+  document.body.classList.toggle('is-season-frozen', isFrozen);
+  headerTitle.textContent = settings.championshipName;
+  if (isFrozen) {
+    rulesBadgeBtn.textContent = `❄️ ${appState.season?.currentEditionLabel || '1ª Edição'} encerrada • Volta 04/01`;
+    return;
+  }
 
   const ptsCopy =
     overtimeLossBonus > 0
@@ -135,7 +216,6 @@ function updateHeader() {
       : participation > 0
         ? `Vitória +${winTotal} / Jogo +${participation}`
         : `Vitória = ${winTotal} pts`;
-  headerTitle.textContent = settings.championshipName;
   rulesBadgeBtn.textContent = `1 set • ${settings.pointsToWin} pts • ${ptsCopy}${
     settings.winByTwo ? ' • Vai a 2' : ''
   }`;
@@ -143,8 +223,15 @@ function updateHeader() {
 
 function renderLiveFeeds({ jumpToFresh = false, viewState = appState, bounds = null } = {}) {
   if (!viewState) return;
+  if (activeMode === 'editions') {
+    flashcardsSlot.hidden = true;
+    marqueeSlot.hidden = false;
+    return;
+  }
   const nextFeedsKey = `${activeMode}|${bounds?.period || 'global'}:${bounds?.startMs ?? ''}:${bounds?.endMs ?? ''}|${viewState.revision || ''}`;
   if (!jumpToFresh && lastFeedAppState === appState && lastFeedsKey === nextFeedsKey) {
+    flashcardsSlot.hidden = false;
+    marqueeSlot.hidden = false;
     return;
   }
   lastFeedAppState = appState;
@@ -167,13 +254,44 @@ function renderLiveFeeds({ jumpToFresh = false, viewState = appState, bounds = n
 }
 
 function updateModeControls() {
+  const isFrozen = isSeasonFrozen();
+  const hideNewMatch = isFrozen || activeMode === 'editions';
   modeSinglesBtn?.classList.toggle('is-active', activeMode === 'singles');
   modeDoublesBtn?.classList.toggle('is-active', activeMode === 'doubles');
+  modeEditionsBtn?.classList.toggle('is-active', activeMode === 'editions');
+  if (mobileFabBtn) {
+    mobileFabBtn.hidden = hideNewMatch;
+  }
   if (mobileFabLabel) {
     mobileFabLabel.textContent = activeMode === 'doubles' ? 'Dupla' : 'Placar';
   }
   if (desktopNewMatchBtn) {
+    desktopNewMatchBtn.hidden = hideNewMatch;
     desktopNewMatchBtn.textContent = activeMode === 'doubles' ? '+ Dupla' : '+ Placar';
+  }
+}
+
+async function ensureEditionLoaded(editionId) {
+  const id = Number(editionId);
+  if (!id || editionsUiState.loadedEditions.has(id) || editionsUiState.loadingId === id) {
+    return;
+  }
+  editionsUiState.loadingId = id;
+  editionsUiState.error = '';
+  try {
+    const res = await api.getEditionById(id);
+    if (res?.edition) {
+      editionsUiState.loadedEditions.set(id, res.edition);
+    }
+  } catch (error) {
+    editionsUiState.error = error.message || 'Erro ao carregar edição arquivada.';
+  } finally {
+    if (editionsUiState.loadingId === id) {
+      editionsUiState.loadingId = null;
+    }
+    if (activeMode === 'editions') {
+      renderApp();
+    }
   }
 }
 
@@ -216,6 +334,72 @@ function renderApp({ jumpToFresh = false } = {}) {
     });
   };
 
+  if (activeMode === 'editions') {
+    const editions = appState.editions || [];
+    const selectedId =
+      editions.some((e) => Number(e.id) === Number(editionsUiState.selectedEditionId))
+        ? Number(editionsUiState.selectedEditionId)
+        : Number(editions[0]?.id || 0);
+    if (selectedId && !editionsUiState.selectedEditionId) {
+      editionsUiState.selectedEditionId = selectedId;
+    }
+    renderEditionsView({
+      container: mainContent,
+      state: appState,
+      uiState: editionsUiState,
+      currentUser,
+      onUiStateChange: (patch) => {
+        const active = document.activeElement;
+        const preserveSearch = active?.id === 'edition-matches-search';
+        const selStart = preserveSearch ? active.selectionStart : null;
+        const selEnd = preserveSearch ? active.selectionEnd : null;
+        editionsUiState = { ...editionsUiState, ...patch };
+        renderApp();
+        if (preserveSearch) {
+          const nextInput = mainContent.querySelector('#edition-matches-search');
+          if (nextInput) {
+            nextInput.focus({ preventScroll: true });
+            if (typeof selStart === 'number' && typeof selEnd === 'number') {
+              nextInput.setSelectionRange(selStart, selEnd);
+            }
+          }
+        }
+      },
+      onOpenEditionRetrospective: (editionState, editionLabel) =>
+        handleOpenRetrospective(editionState, null, editionLabel),
+      onOpenArchivedPlayerHistory: (editionState, pid) => {
+        const marker = { type: 'archivedHistory' };
+        activeModal = marker;
+        openPlayerHistoryModal({
+          modalRoot,
+          cropModalRoot,
+          playerId: pid,
+          state: editionState,
+          readOnly: true,
+          onOpenRetrospective: (targetId) =>
+            handleOpenRetrospective(editionState, targetId, editionState.label),
+          onToast: showToast,
+          onClose: () => clearModalStateIfCurrent(marker),
+        });
+      },
+      onOpenArchivedTeamModal: (editionState, teamKey) => {
+        const marker = { type: 'archivedTeam' };
+        activeModal = marker;
+        openDoublesTeamModal({
+          modalRoot,
+          teamKey,
+          state: editionState,
+          readOnly: true,
+          onClose: () => clearModalStateIfCurrent(marker),
+        });
+      },
+    });
+    if (selectedId && !editionsUiState.loadedEditions.has(selectedId) && !editionsUiState.error) {
+      ensureEditionLoaded(selectedId);
+    }
+    return;
+  }
+
   if (activeMode === 'doubles') {
     renderDoublesView({
       container: mainContent,
@@ -244,6 +428,7 @@ function renderApp({ jumpToFresh = false } = {}) {
         handleOpenDoublesMatchModal({ match }, returnTeamKey),
       onDeleteDoublesMatch: (match, returnTeamKey = null) =>
         handleDeleteDoublesMatch(match, returnTeamKey),
+      onOpenRetrospective: () => handleOpenRetrospective(appState),
     });
     mountPeriodBar(false);
     return;
@@ -280,6 +465,12 @@ function renderApp({ jumpToFresh = false } = {}) {
     onCancelChallenge: handleCancelChallenge,
     onDeleteChallenge: handleDeleteChallenge,
     onOpenChallengeInfo: () => openScoringInfo('challenge'),
+    onOpenRetrospective: () => handleOpenRetrospective(appState),
+    onOpenStandings: handleOpenStandings,
+    onOpenEditionsTab: () => {
+      activeMode = 'editions';
+      renderApp();
+    },
   });
   mountPeriodBar(true);
 }
@@ -294,6 +485,7 @@ function handleExpandPlayerPhoto(playerId) {
   openPhotoViewerModal({
     modalRoot: cropModalRoot,
     player,
+    readOnly: isSeasonFrozen(),
     initialIndex,
     subtitle:
       standing && standing.played > 0
@@ -473,7 +665,16 @@ const realtimeSync = createRealtimeSync({
   onRemoteState: handleRemoteState,
   onStatusChange: (statusInfo) => {
     lastSyncStatus = statusInfo;
-    marqueeCtrl.setStatus(statusInfo);
+    marqueeCtrl.setStatus(
+      isSeasonFrozen()
+        ? {
+            ...statusInfo,
+            status: 'reconnecting',
+            label: '❄️ Volta 04/01',
+            detail: 'Temporada encerrada e congelada até 04/01/2027.',
+          }
+        : statusInfo,
+    );
   },
 });
 
@@ -481,6 +682,37 @@ function clearModalStateIfCurrent(marker) {
   if (activeModal === marker) {
     activeModal = null;
   }
+}
+
+function handleOpenRetrospective(sourceState = appState, initialPlayerId = null, editionLabel = '') {
+  if (!sourceState) return;
+  const marker = { type: 'retrospective' };
+  activeModal = marker;
+  openRetrospectiveModal({
+    modalRoot,
+    state: sourceState,
+    currentUser,
+    initialPlayerId,
+    editionLabel: editionLabel || sourceState?.season?.currentEditionLabel || '1ª Edição',
+    onOpenPlayerHistory: (pid) => {
+      if (sourceState === appState) {
+        handleOpenPlayerHistory(pid);
+      } else {
+        const subMarker = { type: 'archivedHistory' };
+        activeModal = subMarker;
+        openPlayerHistoryModal({
+          modalRoot,
+          cropModalRoot,
+          playerId: pid,
+          state: sourceState,
+          readOnly: true,
+          onToast: showToast,
+          onClose: () => clearModalStateIfCurrent(subMarker),
+        });
+      }
+    },
+    onClose: () => clearModalStateIfCurrent(marker),
+  });
 }
 
 function handleOpenAllFacts(facts = currentFacts) {
@@ -733,6 +965,8 @@ function handleOpenPlayerHistory(playerId, initialOpponentFilter = '') {
     playerId,
     state: appState,
     initialOpponentFilter,
+    readOnly: isSeasonFrozen(),
+    onOpenRetrospective: (pid) => handleOpenRetrospective(appState, pid),
     onChallengePlayer: (pId) => handleOpenChallengeModal(pId),
     onPlayWithPlayer: (p1Id, p2Id) =>
       handleOpenMatchModal(
@@ -778,7 +1012,9 @@ function handleOpenAuthEntry() {
         applyNewState(res.state, { isLocalMutation: false });
       }
       renderUserProfileButton();
-      maybePromptIncomingChallenge();
+      if (!maybeShowTop3Popup()) {
+        maybePromptIncomingChallenge();
+      }
     },
     onToast: showToast,
   });
@@ -821,6 +1057,10 @@ function handleOpenMyProfile() {
 }
 
 const handlePrimaryNewMatch = () => {
+  if (isSeasonFrozen()) {
+    showToast('Temporada encerrada! Novo campeonato começa em 04/01/2027.');
+    return;
+  }
   if (activeMode === 'doubles') handleOpenDoublesMatchModal();
   else handleOpenMatchModal();
 };
@@ -835,6 +1075,11 @@ modeSinglesBtn?.addEventListener('click', () => {
 modeDoublesBtn?.addEventListener('click', () => {
   if (activeMode === 'doubles') return;
   activeMode = 'doubles';
+  renderApp();
+});
+modeEditionsBtn?.addEventListener('click', () => {
+  if (activeMode === 'editions') return;
+  activeMode = 'editions';
   renderApp();
 });
 document.getElementById('open-standings-btn').addEventListener('click', handleOpenStandings);
@@ -894,8 +1139,10 @@ async function bootstrap() {
 
     if (!currentUser) {
       handleOpenAuthEntry();
-    } else if (currentUser.linkedPlayerId) {
-      maybePromptIncomingChallenge();
+    } else {
+      if (!maybeShowTop3Popup() && currentUser.linkedPlayerId) {
+        maybePromptIncomingChallenge();
+      }
     }
 
     if (

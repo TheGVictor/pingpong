@@ -26,6 +26,213 @@ export const AVATAR_COLORS = [
   '#ad1457',
 ];
 
+export const DEFAULT_REOPEN_AT_ISO = '2027-01-04T03:00:00.000Z';
+
+export const DEFAULT_SEASON_CONFIG = Object.freeze({
+  currentEdition: 1,
+  currentEditionLabel: '1ª Edição',
+  isFrozen: false,
+  freezeStartedAt: null,
+  reopensAt: null,
+  rolloverCompletedAt: null,
+  startedAt: null,
+});
+
+export function normalizeSeasonConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_SEASON_CONFIG };
+  }
+  const currentEdition = Math.max(1, Math.trunc(Number(raw.currentEdition) || 1));
+  const currentEditionLabel =
+    String(raw.currentEditionLabel || `${currentEdition}ª Edição`)
+      .trim()
+      .slice(0, 60) || `${currentEdition}ª Edição`;
+  return {
+    currentEdition,
+    currentEditionLabel,
+    isFrozen: Boolean(raw.isFrozen),
+    freezeStartedAt: raw.freezeStartedAt ? String(raw.freezeStartedAt) : null,
+    reopensAt: raw.reopensAt ? String(raw.reopensAt) : null,
+    rolloverCompletedAt: raw.rolloverCompletedAt ? String(raw.rolloverCompletedAt) : null,
+    startedAt: raw.startedAt ? String(raw.startedAt) : null,
+  };
+}
+
+export function isSeasonFrozenNow(season, nowMs = Date.now()) {
+  const cfg = normalizeSeasonConfig(season);
+  if (!cfg.isFrozen) return false;
+  if (!cfg.reopensAt) return true;
+  const reopenTs = Date.parse(cfg.reopensAt);
+  if (Number.isNaN(reopenTs)) return true;
+  return nowMs < reopenTs;
+}
+
+export function shouldAutoRolloverSeason(season, nowMs = Date.now()) {
+  const cfg = normalizeSeasonConfig(season);
+  if (!cfg.isFrozen || cfg.rolloverCompletedAt || !cfg.reopensAt) return false;
+  const reopenTs = Date.parse(cfg.reopensAt);
+  if (Number.isNaN(reopenTs)) return false;
+  return nowMs >= reopenTs;
+}
+
+export function extractTopPlayers(standings = [], players = [], { includePhoto = false } = {}) {
+  const playedRows = (Array.isArray(standings) ? standings : []).filter((s) => s.played > 0);
+  const source = playedRows.length > 0 ? playedRows : standings;
+  const playerMap = new Map((players || []).map((p) => [p.id, p]));
+  return (source || []).slice(0, 3).map((row, idx) => {
+    const p = playerMap.get(row.playerId);
+    return {
+      rank: row.rank ?? idx + 1,
+      playerId: row.playerId,
+      name: row.name || p?.name || 'Jogador',
+      color: row.color || p?.color || '#0f4c81',
+      ...(includePhoto ? { photoUrl: row.photoUrl || p?.photoUrl || '' } : {}),
+      championshipPoints: row.championshipPoints ?? 0,
+      wins: row.wins ?? 0,
+      losses: row.losses ?? 0,
+      played: row.played ?? 0,
+      winRate: row.winRate ?? 0,
+      pointDiff: row.pointDiff ?? 0,
+    };
+  });
+}
+
+export function buildEditionSummary(editionArchive) {
+  if (!editionArchive || typeof editionArchive !== 'object') return null;
+  const id = Number(editionArchive.id ?? editionArchive.editionNumber) || 1;
+  return {
+    id,
+    editionNumber: Number(editionArchive.editionNumber ?? id) || 1,
+    label: String(editionArchive.label || `${id}ª Edição`),
+    periodLabel: String(editionArchive.periodLabel || ''),
+    startedAt: editionArchive.startedAt || null,
+    endedAt: editionArchive.endedAt || null,
+    totalPlayers:
+      Number(editionArchive.totalPlayers) ||
+      (Array.isArray(editionArchive.players)
+        ? editionArchive.players.filter((p) => (p.played ?? 0) > 0).length
+        : 0),
+    totalMatches:
+      Number(editionArchive.totalMatches) ||
+      (Array.isArray(editionArchive.matches) ? editionArchive.matches.length : 0),
+    totalDoublesMatches:
+      Number(editionArchive.totalDoublesMatches) ||
+      (Array.isArray(editionArchive.doublesMatches) ? editionArchive.doublesMatches.length : 0),
+    top3: Array.isArray(editionArchive.top3) ? editionArchive.top3.slice(0, 3) : [],
+    topDoublesTeams: Array.isArray(editionArchive.topDoublesTeams)
+      ? editionArchive.topDoublesTeams.slice(0, 3)
+      : Array.isArray(editionArchive.doublesTeams)
+        ? editionArchive.doublesTeams.slice(0, 3).map((t) => ({
+            teamKey: t.teamKey,
+            customName: t.customName || '',
+            player1Name: t.player1Name,
+            player2Name: t.player2Name,
+            wins: t.wins,
+            losses: t.losses,
+            played: t.played,
+            winRate: t.winRate,
+            championshipPoints: t.championshipPoints,
+          }))
+        : [],
+  };
+}
+
+export function buildEditionArchiveSnapshot({
+  editionNumber = 1,
+  label = '1ª Edição',
+  periodLabel = '',
+  startedAt = null,
+  endedAt = null,
+  settings = DEFAULT_SETTINGS,
+  players = [],
+  matches = [],
+  doublesMatches = [],
+  challenges = [],
+  teamNames = {},
+}) {
+  const snap = buildChampionshipSnapshot({
+    settings,
+    players,
+    matches,
+    doublesMatches,
+    challenges,
+    teamNames,
+    photoHistory: {},
+    storageMode: 'archive',
+  });
+  const compactPlayers = snap.players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    nickname: p.nickname || '',
+    color: p.color,
+    photoUrl: p.photoUrl || '',
+    active: p.active !== false,
+    createdAt: p.createdAt || '',
+    played: p.played ?? 0,
+    wins: p.wins ?? 0,
+    losses: p.losses ?? 0,
+    winRate: p.winRate ?? 0,
+    championshipPoints: p.championshipPoints ?? 0,
+    pointDiff: p.pointDiff ?? 0,
+    rank: p.rank ?? null,
+  }));
+  const top3 = extractTopPlayers(snap.standings, compactPlayers, { includePhoto: true });
+  const topDoublesTeams = snap.doublesTeams.slice(0, 3).map((t) => ({
+    teamKey: t.teamKey,
+    customName: t.customName || '',
+    player1Id: t.player1Id,
+    player2Id: t.player2Id,
+    player1Name: t.player1Name,
+    player2Name: t.player2Name,
+    wins: t.wins,
+    losses: t.losses,
+    played: t.played,
+    winRate: t.winRate,
+    championshipPoints: t.championshipPoints,
+  }));
+  const timestamps = [...snap.matches, ...snap.doublesMatches]
+    .map((m) => Date.parse(m.playedAt))
+    .filter((ts) => !Number.isNaN(ts));
+  const computedStart =
+    startedAt || (timestamps.length > 0 ? new Date(Math.min(...timestamps)).toISOString() : null);
+  const computedEnd =
+    endedAt || (timestamps.length > 0 ? new Date(Math.max(...timestamps)).toISOString() : null);
+
+  return {
+    id: editionNumber,
+    editionNumber,
+    label,
+    periodLabel,
+    startedAt: computedStart,
+    endedAt: computedEnd || new Date().toISOString(),
+    settings: snap.settings,
+    players: compactPlayers,
+    matches: snap.matches,
+    standings: snap.standings,
+    doublesMatches: snap.doublesMatches,
+    doublesStandings: snap.doublesStandings,
+    doublesTeams: snap.doublesTeams,
+    teamNames: snap.teamNames,
+    challenges: snap.challenges,
+    top3,
+    topDoublesTeams,
+    totalPlayers: compactPlayers.filter((p) => p.played > 0).length,
+    totalMatches: snap.matches.length,
+    totalDoublesMatches: snap.doublesMatches.length,
+  };
+}
+
+export function upsertEditionSummary(list = [], archive) {
+  const summary = buildEditionSummary(archive);
+  if (!summary) return Array.isArray(list) ? list : [];
+  const next = (Array.isArray(list) ? list : []).filter(
+    (item) => Number(item?.id ?? item?.editionNumber) !== Number(summary.id),
+  );
+  next.push(summary);
+  next.sort((a, b) => Number(b.editionNumber ?? b.id) - Number(a.editionNumber ?? a.id));
+  return next;
+}
+
 export const DEFAULT_SETTINGS = Object.freeze({
   pointsToWin: 7,
   pointsPerWin: 3,
@@ -1168,6 +1375,8 @@ export function computeStateRevision({
   doublesMatches = [],
   challenges = [],
   teamNames = {},
+  season = null,
+  editions = [],
 }) {
   const playerDigest = [...players]
     .sort((a, b) => a.id - b.id)
@@ -1209,8 +1418,10 @@ export function computeStateRevision({
     .map(([k, v]) => `${k}=${v}`)
     .join('|');
 
+  const seasonCfg = normalizeSeasonConfig(season);
+  const seasonDigest = `${seasonCfg.currentEdition}:${seasonCfg.currentEditionLabel}:${isSeasonFrozenNow(seasonCfg) ? 1 : 0}:${seasonCfg.reopensAt || ''}:${(editions || []).map((e) => e?.id || e?.editionNumber || '').join(',')}`;
   const settingsDigest = `${settings.pointsToWin}:${settings.pointsPerWin}:${settings.pointsPerParticipation ?? DEFAULT_SETTINGS.pointsPerParticipation}:${settings.overtimeLossBonus ?? DEFAULT_SETTINGS.overtimeLossBonus}:${settings.winByTwo ? 1 : 0}:${settings.championshipName || ''}`;
-  return `snap:${hashString(`${settingsDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}||${teamNamesDigest}`)}`;
+  return `snap:${hashString(`${settingsDigest}||${seasonDigest}||${playerDigest}||${matchDigest}||${doublesDigest}||${challengesDigest}||${teamNamesDigest}`)}`;
 }
 
 /**
@@ -1224,6 +1435,8 @@ export function buildChampionshipSnapshot({
   challenges = [],
   teamNames = {},
   photoHistory = {},
+  season = null,
+  editions = [],
   storageMode = 'sqlite',
   revision = null,
 }) {
@@ -1357,12 +1570,33 @@ export function buildChampionshipSnapshot({
     };
   });
 
+  const normalizedSeason = normalizeSeasonConfig(season);
+  const seasonPayload = {
+    ...normalizedSeason,
+    isFrozen: isSeasonFrozenNow(normalizedSeason),
+    top3: extractTopPlayers(standings, enrichedPlayers, { includePhoto: false }),
+  };
+  const editionsSummary = (Array.isArray(editions) ? editions : [])
+    .map(buildEditionSummary)
+    .filter(Boolean);
+
   return {
     storageMode,
     revision:
       revision ||
-      computeStateRevision({ settings, players, matches, doublesMatches, challenges, teamNames }),
+      computeStateRevision({
+        settings,
+        players,
+        matches,
+        doublesMatches,
+        challenges,
+        teamNames,
+        season: seasonPayload,
+        editions: editionsSummary,
+      }),
     settings,
+    season: seasonPayload,
+    editions: editionsSummary,
     players: enrichedPlayers,
     matches: enrichedMatches,
     standings,

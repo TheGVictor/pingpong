@@ -335,6 +335,7 @@ export function openPhotoViewerModal({
   player,
   subtitle = '',
   initialIndex = 0,
+  readOnly = false,
   onSavePhoto,
   onDeletePhoto,
   onOpenHistory,
@@ -420,25 +421,31 @@ export function openPhotoViewerModal({
         ${subtitle ? `<div class="photo-viewer-sub">${escapeHtml(subtitle)}</div>` : ''}
       </div>
 
-      <div class="photo-viewer-actions">
-        <label for="viewer-photo-file" class="btn btn-sm btn-primary">
-          📷 ${currentPlayer.photoUrl ? 'Trocar foto' : 'Adicionar foto'}
-        </label>
-        <input type="file" id="viewer-photo-file" accept="image/*" hidden />
-        ${
-          hasPhoto && !isCurrentActive
-            ? `<button type="button" id="viewer-use-btn" class="btn btn-sm btn-accent">Usar esta foto</button>`
-            : ''
-        }
-        ${
-          hasPhoto
-            ? `
-              <button type="button" id="viewer-resize-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
-              <button type="button" id="viewer-remove-btn" class="btn btn-sm btn-danger-outline">Excluir</button>
-            `
-            : ''
-        }
-      </div>
+      ${
+        readOnly
+          ? ''
+          : `
+            <div class="photo-viewer-actions">
+              <label for="viewer-photo-file" class="btn btn-sm btn-primary">
+                📷 ${currentPlayer.photoUrl ? 'Trocar foto' : 'Adicionar foto'}
+              </label>
+              <input type="file" id="viewer-photo-file" accept="image/*" hidden />
+              ${
+                hasPhoto && !isCurrentActive
+                  ? `<button type="button" id="viewer-use-btn" class="btn btn-sm btn-accent">Usar esta foto</button>`
+                  : ''
+              }
+              ${
+                hasPhoto
+                  ? `
+                    <button type="button" id="viewer-resize-btn" class="btn btn-sm btn-secondary">Dimensionar</button>
+                    <button type="button" id="viewer-remove-btn" class="btn btn-sm btn-danger-outline">Excluir</button>
+                  `
+                  : ''
+              }
+            </div>
+          `
+      }
 
       ${
         onOpenHistory

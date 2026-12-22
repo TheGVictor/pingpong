@@ -1,12 +1,18 @@
 import {
   AVATAR_COLORS,
+  DEFAULT_REOPEN_AT_ISO,
+  DEFAULT_SEASON_CONFIG,
   DEFAULT_SETTINGS,
   INITIAL_PLAYERS,
+  buildEditionArchiveSnapshot,
   getTeamKey,
   normalizeName,
+  normalizeSeasonConfig,
   sanitizePhotoUrl,
   sanitizeTeamName,
+  shouldAutoRolloverSeason,
   toNameKey,
+  upsertEditionSummary,
   validateChallengeInput,
   validateDoublesMatchInput,
   validateMatchInput,
@@ -32,6 +38,8 @@ function createSeedDocument() {
     nextChallengeId: 1,
     nextUserId: 1,
     settings: { ...DEFAULT_SETTINGS },
+    seasonConfig: { ...DEFAULT_SEASON_CONFIG },
+    archivedEditions: {},
     players,
     matches: [],
     doublesMatches: [],
@@ -67,6 +75,13 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
         nextChallengeId: Number(existing.nextChallengeId) || challenges.length + 1,
         nextUserId: Number(existing.nextUserId) || (existing.users?.length || 0) + 1,
         settings: { ...DEFAULT_SETTINGS, ...(existing.settings || {}) },
+        seasonConfig: normalizeSeasonConfig(existing.seasonConfig),
+        archivedEditions:
+          existing.archivedEditions &&
+          typeof existing.archivedEditions === 'object' &&
+          !Array.isArray(existing.archivedEditions)
+            ? existing.archivedEditions
+            : {},
         players: existing.players,
         matches: existing.matches,
         doublesMatches,
@@ -870,6 +885,116 @@ export function createJsonStateStore({ load, save, storageMode = 'cloud' }) {
       doc.users.push(created);
       await save(doc);
       return created;
+    },
+
+    async getSeasonConfig() {
+      const doc = await ensureDoc();
+      return normalizeSeasonConfig(doc.seasonConfig);
+    },
+
+    async setSeasonConfig(patchOrConfig) {
+      const doc = await ensureDoc();
+      doc.seasonConfig = normalizeSeasonConfig({ ...doc.seasonConfig, ...patchOrConfig });
+      await save(doc);
+      return doc.seasonConfig;
+    },
+
+    async listArchivedEditions() {
+      const doc = await ensureDoc();
+      const map = doc.archivedEditions || {};
+      let list = [];
+      for (const arch of Object.values(map)) {
+        list = upsertEditionSummary(list, arch);
+      }
+      return list;
+    },
+
+    async getArchivedEditionById(id) {
+      const doc = await ensureDoc();
+      return doc.archivedEditions?.[String(Number(id))] || null;
+    },
+
+    async freezeSeason({
+      label,
+      reopensAt = DEFAULT_REOPEN_AT_ISO,
+      freezeStartedAt = new Date().toISOString(),
+      clearOpen = true,
+      archiveCurrent = true,
+    } = {}) {
+      const doc = await ensureDoc();
+      if (clearOpen) {
+        doc.challenges = doc.challenges.filter((c) => c.status !== 'open');
+      }
+      const prev = normalizeSeasonConfig(doc.seasonConfig);
+      const next = normalizeSeasonConfig({
+        ...prev,
+        currentEditionLabel: label || prev.currentEditionLabel || `${prev.currentEdition}ª Edição`,
+        isFrozen: true,
+        freezeStartedAt,
+        reopensAt,
+        rolloverCompletedAt: null,
+      });
+      if (archiveCurrent) {
+        const edNum = next.currentEdition;
+        const archive = buildEditionArchiveSnapshot({
+          editionNumber: edNum,
+          label: next.currentEditionLabel,
+          startedAt: next.startedAt || null,
+          endedAt: freezeStartedAt,
+          settings: doc.settings,
+          players: doc.players,
+          matches: doc.matches,
+          doublesMatches: doc.doublesMatches,
+          challenges: doc.challenges,
+          teamNames: doc.teamNames,
+        });
+        doc.archivedEditions[String(edNum)] = archive;
+      }
+      doc.seasonConfig = next;
+      await save(doc);
+      return { season: next };
+    },
+
+    async processSeasonRolloverIfDue(nowMs = Date.now()) {
+      const doc = await ensureDoc();
+      const current = normalizeSeasonConfig(doc.seasonConfig);
+      if (!shouldAutoRolloverSeason(current, nowMs)) {
+        return { rolledOver: false, season: current };
+      }
+      const nowIso = new Date(nowMs).toISOString();
+      const edNum = current.currentEdition;
+      const archive = buildEditionArchiveSnapshot({
+        editionNumber: edNum,
+        label: current.currentEditionLabel,
+        startedAt: current.startedAt || null,
+        endedAt: current.freezeStartedAt || nowIso,
+        settings: doc.settings,
+        players: doc.players,
+        matches: doc.matches,
+        doublesMatches: doc.doublesMatches,
+        challenges: doc.challenges,
+        teamNames: doc.teamNames,
+      });
+      doc.archivedEditions[String(edNum)] = archive;
+      doc.matches = [];
+      doc.doublesMatches = [];
+      doc.challenges = [];
+      doc.teamNames = {};
+      doc.nextMatchId = 1;
+      doc.nextDoublesMatchId = 1;
+      doc.nextChallengeId = 1;
+      const nextEd = edNum + 1;
+      doc.seasonConfig = normalizeSeasonConfig({
+        currentEdition: nextEd,
+        currentEditionLabel: `${nextEd}ª Edição • ${new Date(nowMs).getFullYear()}`,
+        isFrozen: false,
+        freezeStartedAt: null,
+        reopensAt: null,
+        rolloverCompletedAt: nowIso,
+        startedAt: nowIso,
+      });
+      await save(doc);
+      return { rolledOver: true, archivedEditionId: archive.id, season: doc.seasonConfig };
     },
   };
 }

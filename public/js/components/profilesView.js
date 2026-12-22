@@ -1,6 +1,7 @@
 import { isChallengeAdminEmail } from '../domain.js';
 import { escapeHtml, formatDateTime, formatDiff, getFirstName, getShortName, renderAvatar } from '../format.js';
 import { sortPlayersByMode } from '../periodFilter.js';
+import { formatCountdownLabel, resolveSeasonTop3 } from './seasonModals.js';
 
 export function renderProfilesView({
   container,
@@ -22,9 +23,15 @@ export function renderProfilesView({
   onCancelChallenge,
   onDeleteChallenge,
   onOpenChallengeInfo,
+  onOpenRetrospective,
+  onOpenStandings,
+  onOpenEditionsTab,
 }) {
   const { players, standings, matches } = state;
-  const openChallenges = (state.challenges || []).filter((c) => c.status === 'open');
+  const isFrozen = Boolean(state?.season?.isFrozen);
+  const openChallenges = isFrozen
+    ? []
+    : (state.challenges || []).filter((c) => c.status === 'open');
   const linkedPlayerId = currentUser?.linkedPlayerId ? Number(currentUser.linkedPlayerId) : null;
   const isChallengeAdmin = isChallengeAdminEmail(currentUser?.email);
   const standingById = new Map(standings.map((row) => [row.playerId, row]));
@@ -367,31 +374,162 @@ export function renderProfilesView({
       `
       : '';
 
+  const seasonHeroHtml = (() => {
+    if (!isFrozen) return '';
+    const seasonLabel = state?.season?.currentEditionLabel || '1ª Edição';
+    const countdown = formatCountdownLabel(state?.season?.reopensAt);
+    const top3 = resolveSeasonTop3(state);
+    const medals = { 1: '🥇', 2: '🥈', 3: '🥉' };
+    const podiumOrder = [
+      top3.find((p) => p.rank === 2) || top3[1] || null,
+      top3.find((p) => p.rank === 1) || top3[0] || null,
+      top3.find((p) => p.rank === 3) || top3[2] || null,
+    ].filter(Boolean);
+
+    const podiumRowHtml =
+      podiumOrder.length > 0
+        ? `
+          <div class="home-podium-row">
+            ${podiumOrder
+              .map((p) => {
+                const isChamp = p.rank === 1;
+                return `
+                  <button
+                    type="button"
+                    class="home-podium-slot rank-${p.rank} ${isChamp ? 'is-champion' : ''}"
+                    data-open-profile="${p.playerId}"
+                    title="Ver perfil e jogos de ${escapeHtml(p.name)}"
+                  >
+                    <span class="home-podium-medal" aria-hidden="true">${medals[p.rank] || '🏅'}</span>
+                    ${renderAvatar(p, isChamp ? 'avatar-lg' : 'avatar-md')}
+                    <span class="home-podium-name">${escapeHtml(getShortName(p.name))}</span>
+                    <span class="home-podium-pts tabular">${p.championshipPoints} pts</span>
+                    <span class="home-podium-sub tabular">${p.wins}V-${p.losses}D • ${p.winRate}%</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
+    return `
+      <section class="season-closed-hero" aria-label="Temporada encerrada">
+        <div class="season-closed-top">
+          <span class="season-pill-badge">❄️ TEMPORADA ENCERRADA</span>
+          <span class="season-countdown-pill tabular">📅 ${escapeHtml(countdown)}</span>
+        </div>
+        <h2 class="season-closed-title">${escapeHtml(seasonLabel)} Concluída!</h2>
+        <p class="season-closed-sub">
+          Sistema congelado para celebrar os campeões. Todos os placares e desafios retornam zerados em <strong>04/01/2027</strong> — ranking final e retrospectiva seguem abertos abaixo.
+        </p>
+
+        ${podiumRowHtml}
+
+        <div class="season-closed-actions">
+          <button type="button" id="home-retrospective-btn" class="btn btn-accent">
+            ✨ Retrospectiva da Edição
+          </button>
+          <div class="season-closed-subactions">
+            <button type="button" id="home-standings-shortcut-btn" class="btn btn-sm btn-secondary">
+              🏆 Tabela Final
+            </button>
+            <button type="button" id="home-editions-shortcut-btn" class="btn btn-sm btn-secondary">
+              🏛️ Edições
+            </button>
+          </div>
+        </div>
+      </section>
+    `;
+  })();
+
+  const recentMatchesCardHtml =
+    isFrozen && matches.length > 0
+      ? `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Últimos Placares da Edição (${matches.length})</h3>
+              <p class="card-subtitle">Toque em um jogador acima para filtrar confrontos e histórico completo</p>
+            </div>
+          </div>
+          <div class="history-list" style="padding:0 16px 14px;">
+            ${matches
+              .slice(0, 8)
+              .map((m) => {
+                const p1Won = m.score1 > m.score2;
+                return `
+                  <div class="history-match-row">
+                    <div class="history-match-left">
+                      <div class="history-match-info">
+                        <div class="history-match-opp">
+                          <span class="${p1Won ? 'diff-pos' : ''}">${escapeHtml(getShortName(m.player1Name))}</span>
+                          <span style="color:var(--text-muted);font-weight:500;"> × </span>
+                          <span class="${!p1Won ? 'diff-pos' : ''}">${escapeHtml(getShortName(m.player2Name))}</span>
+                        </div>
+                        <div class="history-match-sub">
+                          ${m.isChallenge ? '⚔️ Desafio • ' : ''}${escapeHtml(formatDateTime(m.playedAt))}${m.notes ? ` • ${escapeHtml(m.notes)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="history-match-right">
+                      <span class="history-score-pill is-neutral tabular">${m.score1} × ${m.score2}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
   container.innerHTML = `
+    ${seasonHeroHtml}
+
     ${challengesBannerHtml}
 
     <section id="period-filter-slot" class="period-filter-bar" hidden></section>
 
     <div class="section-toolbar">
       <div>
-        <h2 class="card-title">Jogadores (${players.length})</h2>
+        <h2 class="card-title">${isFrozen ? `Ranking Final (${players.length})` : `Jogadores (${players.length})`}</h2>
         <p class="card-subtitle">Toque na foto para ampliar ou no perfil para ver jogos</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" id="challenge-home-btn" class="btn btn-sm btn-secondary">⚔️ Desafiar</button>
-        <button type="button" id="add-player-home-btn" class="btn btn-sm btn-secondary">+ Jogador</button>
         ${
-          !hasMatches
-            ? '<button type="button" id="first-match-home-btn" class="btn btn-sm btn-accent">+ Placar</button>'
-            : ''
+          isFrozen
+            ? `<button type="button" id="toolbar-retrospective-btn" class="btn btn-sm btn-secondary">✨ Retrospectiva</button>`
+            : `
+                <button type="button" id="challenge-home-btn" class="btn btn-sm btn-secondary">⚔️ Desafiar</button>
+                <button type="button" id="add-player-home-btn" class="btn btn-sm btn-secondary">+ Jogador</button>
+                ${
+                  !hasMatches
+                    ? '<button type="button" id="first-match-home-btn" class="btn btn-sm btn-accent">+ Placar</button>'
+                    : ''
+                }
+              `
         }
       </div>
     </div>
 
     ${cardsHtml}
+    ${recentMatchesCardHtml}
   `;
 
-  container.querySelector('#add-player-home-btn').addEventListener('click', onOpenNewPlayer);
+  container.querySelector('#add-player-home-btn')?.addEventListener('click', onOpenNewPlayer);
+  container.querySelector('#home-retrospective-btn')?.addEventListener('click', () => {
+    onOpenRetrospective?.();
+  });
+  container.querySelector('#toolbar-retrospective-btn')?.addEventListener('click', () => {
+    onOpenRetrospective?.();
+  });
+  container.querySelector('#home-standings-shortcut-btn')?.addEventListener('click', () => {
+    onOpenStandings?.();
+  });
+  container.querySelector('#home-editions-shortcut-btn')?.addEventListener('click', () => {
+    onOpenEditionsTab?.();
+  });
   container.querySelector('#toggle-challenges-btn')?.addEventListener('click', (event) => {
     event.stopPropagation();
     onToggleChallenges?.();

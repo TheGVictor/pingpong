@@ -17,10 +17,13 @@ import {
 } from './auth.js';
 import {
   buildChampionshipSnapshot,
+  buildEditionArchiveSnapshot,
   computeHeadToHead,
   isChallengeAdminEmail,
+  isSeasonFrozenNow,
   normalizeName,
   sanitizePhotoUrl,
+  shouldAutoRolloverSeason,
 } from './rules.js';
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -216,6 +219,61 @@ async function resolveFastRevision(db) {
   }
 }
 
+async function ensureSeasonRolloverIfDue(db) {
+  if (typeof db?.processSeasonRolloverIfDue !== 'function') return;
+  const cached = getCachedStateEntry(db);
+  if (cached?.state?.season && !shouldAutoRolloverSeason(cached.state.season)) {
+    return;
+  }
+  const rollover = await db.processSeasonRolloverIfDue();
+  if (rollover?.rolledOver) {
+    invalidateStateCache(db);
+  }
+}
+
+async function ensureSeasonMutable(res, db) {
+  const cached = getCachedStateEntry(db);
+  if (cached?.state?.season) {
+    if (shouldAutoRolloverSeason(cached.state.season)) {
+      const rollover =
+        typeof db?.processSeasonRolloverIfDue === 'function'
+          ? await db.processSeasonRolloverIfDue()
+          : null;
+      if (rollover?.rolledOver) {
+        invalidateStateCache(db);
+      }
+    } else if (isSeasonFrozenNow(cached.state.season)) {
+      sendJson(res, 423, {
+        error: 'Temporada encerrada! O sistema retorna com dados zerados em 04/01/2027.',
+        code: 'SEASON_FROZEN',
+        reopensAt: cached.state.season.reopensAt || null,
+      });
+      return false;
+    } else {
+      return true;
+    }
+  }
+
+  if (typeof db?.getSeasonConfig !== 'function') return true;
+  let season = await db.getSeasonConfig();
+  if (shouldAutoRolloverSeason(season) && typeof db.processSeasonRolloverIfDue === 'function') {
+    const rollover = await db.processSeasonRolloverIfDue();
+    if (rollover?.rolledOver) {
+      invalidateStateCache(db);
+      season = rollover.season;
+    }
+  }
+  if (isSeasonFrozenNow(season)) {
+    sendJson(res, 423, {
+      error: 'Temporada encerrada! O sistema retorna com dados zerados em 04/01/2027.',
+      code: 'SEASON_FROZEN',
+      reopensAt: season.reopensAt || null,
+    });
+    return false;
+  }
+  return true;
+}
+
 function createStateEntry(state, dbRevision, raw = null) {
   const etag = state?.revision ? `"${state.revision}"` : '';
   let jsonStr = null;
@@ -309,6 +367,8 @@ async function getOrBuildStateEntry(db, options = {}, { knownRevision = undefine
       dbRevision = bundle.revision || fastRev || null;
       rawInputs = {
         settings: bundle.settings,
+        season: bundle.season,
+        editions: bundle.editions,
         players: bundle.players,
         matches: bundle.matches,
         doublesMatches: bundle.doublesMatches,
@@ -322,21 +382,37 @@ async function getOrBuildStateEntry(db, options = {}, { knownRevision = undefine
           ? Promise.resolve(fastRev)
           : resolveFastRevision(db);
 
-      const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory, resolvedRev] =
-        await Promise.all([
-          db.getSettings(),
-          db.listPlayers(),
-          db.listMatches(),
-          typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
-          typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
-          typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
-          typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
-          revPromise,
-        ]);
+      const [
+        settings,
+        season,
+        editions,
+        players,
+        matches,
+        doublesMatches,
+        challenges,
+        teamNames,
+        photoHistory,
+        resolvedRev,
+      ] = await Promise.all([
+        db.getSettings(),
+        typeof db.getSeasonConfig === 'function' ? db.getSeasonConfig() : Promise.resolve(null),
+        typeof db.listArchivedEditions === 'function'
+          ? db.listArchivedEditions()
+          : Promise.resolve([]),
+        db.listPlayers(),
+        db.listMatches(),
+        typeof db.listDoublesMatches === 'function' ? db.listDoublesMatches() : Promise.resolve([]),
+        typeof db.listChallenges === 'function' ? db.listChallenges() : Promise.resolve([]),
+        typeof db.getTeamNames === 'function' ? db.getTeamNames() : Promise.resolve({}),
+        typeof db.getPhotoHistory === 'function' ? db.getPhotoHistory() : Promise.resolve({}),
+        revPromise,
+      ]);
 
       dbRevision = resolvedRev;
       rawInputs = {
         settings,
+        season,
+        editions,
         players,
         matches,
         doublesMatches,
@@ -752,30 +828,37 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       let playerSyncError = '';
       let syncedPlayerResult = null;
       if (updatedUser.linkedPlayerId && body.syncPlayerProfile !== false) {
-        const isSameLinkedPlayer =
-          Boolean(prevLinkedPlayerId) && Number(updatedUser.linkedPlayerId) === prevLinkedPlayerId;
-        const matchesTargetIdentity = Boolean(
-          linkedPlayerTarget &&
-            (nameMatchesAccount(nextName, linkedPlayerTarget.name) ||
-              nameMatchesAccount(linkedPlayerTarget.name, nextName)),
-        );
-        if (!isSameLinkedPlayer && !matchesTargetIdentity) {
-          playerSyncError =
-            'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
+        const currentSeason =
+          typeof db.getSeasonConfig === 'function' ? await db.getSeasonConfig() : null;
+        if (currentSeason && isSeasonFrozenNow(currentSeason)) {
+          playerSyncError = 'Temporada congelada — alteração na conta salva.';
         } else {
-          const playerPatch = {};
-          if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
-          if (body.name !== undefined) playerPatch.name = nextName;
-          if (Object.keys(playerPatch).length > 0) {
-            const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
-              ...playerPatch,
-              addedBy: { userId: updatedUser.id, name: updatedUser.name },
-            });
-            if (!resPlayer.error) {
-              syncedPlayerUpdated = true;
-              syncedPlayerResult = resPlayer;
-            } else {
-              playerSyncError = resPlayer.error;
+          const isSameLinkedPlayer =
+            Boolean(prevLinkedPlayerId) &&
+            Number(updatedUser.linkedPlayerId) === prevLinkedPlayerId;
+          const matchesTargetIdentity = Boolean(
+            linkedPlayerTarget &&
+              (nameMatchesAccount(nextName, linkedPlayerTarget.name) ||
+                nameMatchesAccount(linkedPlayerTarget.name, nextName)),
+          );
+          if (!isSameLinkedPlayer && !matchesTargetIdentity) {
+            playerSyncError =
+              'Nome da conta difere do jogador selecionado; card da Home preservado sem sobrescrever.';
+          } else {
+            const playerPatch = {};
+            if (body.photoUrl !== undefined) playerPatch.photoUrl = nextPhotoUrl;
+            if (body.name !== undefined) playerPatch.name = nextName;
+            if (Object.keys(playerPatch).length > 0) {
+              const resPlayer = await db.updatePlayer(updatedUser.linkedPlayerId, {
+                ...playerPatch,
+                addedBy: { userId: updatedUser.id, name: updatedUser.name },
+              });
+              if (!resPlayer.error) {
+                syncedPlayerUpdated = true;
+                syncedPlayerResult = resPlayer;
+              } else {
+                playerSyncError = resPlayer.error;
+              }
             }
           }
         }
@@ -838,6 +921,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/state' && method === 'GET') {
+      await ensureSeasonRolloverIfDue(db);
       const reqRev = url.searchParams.get('rev') || '';
       const ifNoneMatch = req?.headers?.['if-none-match'] || '';
       let knownRevision;
@@ -905,6 +989,51 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       return true;
     }
 
+    if (pathname === '/api/editions' && method === 'GET') {
+      await ensureSeasonRolloverIfDue(db);
+      const editions =
+        typeof db.listArchivedEditions === 'function' ? await db.listArchivedEditions() : [];
+      sendJson(res, 200, { editions }, {}, req);
+      return true;
+    }
+
+    if (pathname.startsWith('/api/editions/') && method === 'GET') {
+      const edId = parsePositiveId(pathname.slice('/api/editions/'.length));
+      if (!edId) {
+        sendJson(res, 400, { error: 'ID de edição inválido.' });
+        return true;
+      }
+      let edition =
+        typeof db.getArchivedEditionById === 'function'
+          ? await db.getArchivedEditionById(edId)
+          : null;
+      if (!edition) {
+        sendJson(res, 404, { error: 'Edição arquivada não encontrada.' });
+        return true;
+      }
+      if (
+        !Array.isArray(edition.standings) ||
+        edition.standings.length === 0 ||
+        !Array.isArray(edition.doublesTeams)
+      ) {
+        edition = buildEditionArchiveSnapshot({
+          editionNumber: edition.editionNumber || edition.id || edId,
+          label: edition.label || `${edId}ª Edição`,
+          periodLabel: edition.periodLabel || '',
+          startedAt: edition.startedAt || null,
+          endedAt: edition.endedAt || null,
+          settings: edition.settings,
+          players: edition.players || [],
+          matches: edition.matches || [],
+          doublesMatches: edition.doublesMatches || [],
+          challenges: edition.challenges || [],
+          teamNames: edition.teamNames || {},
+        });
+      }
+      sendJson(res, 200, { edition }, {}, req);
+      return true;
+    }
+
     if (pathname === '/api/players' && method === 'GET') {
       const state = await buildStatePayload(db, options);
       sendJson(res, 200, { players: state.players }, {}, req);
@@ -912,6 +1041,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/players' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const result = await db.createPlayer(auth.body);
@@ -943,6 +1073,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       const restPath = pathname.slice('/api/players/'.length);
       const photosIdx = restPath.indexOf('/photos/');
       if (photosIdx !== -1 && method === 'DELETE') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const playerId = parsePositiveId(restPath.slice(0, photosIdx));
         const photoId = decodeURIComponent(restPath.slice(photosIdx + '/photos/'.length));
         if (!playerId || !photoId) {
@@ -976,6 +1107,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const auth = await authenticateAndReadJson(req, res, db);
         if (!auth) return true;
         const { authUser, body } = auth;
@@ -1027,6 +1159,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'DELETE') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const authUser = await requireAuthenticatedUser(req, res, db);
         if (!authUser) return true;
         const result = await db.deletePlayer(id);
@@ -1055,6 +1188,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/matches' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const { authUser, body } = auth;
@@ -1102,6 +1236,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/matches/reset' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       if (auth.body.confirm !== true) {
@@ -1123,6 +1258,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/import' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const result = await db.importSnapshot(auth.body);
@@ -1142,6 +1278,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'PATCH' || method === 'PUT') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const auth = await authenticateAndReadJson(req, res, db);
         if (!auth) return true;
         const result = await db.updateMatch(id, auth.body);
@@ -1170,6 +1307,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       }
 
       if (method === 'DELETE') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const authUser = await requireAuthenticatedUser(req, res, db);
         if (!authUser) return true;
         const result = await db.deleteMatch(id);
@@ -1217,6 +1355,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/doubles-matches' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const { authUser, body } = auth;
@@ -1250,6 +1389,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/doubles-matches/reset' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       if (auth.body.confirm !== true) {
@@ -1279,6 +1419,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
       if (method === 'PATCH' || method === 'PUT') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const auth = await authenticateAndReadJson(req, res, db);
         if (!auth) return true;
         const result = await db.updateDoublesMatch(id, auth.body);
@@ -1309,6 +1450,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
         return true;
       }
       if (method === 'DELETE') {
+        if (!(await ensureSeasonMutable(res, db))) return true;
         const authUser = await requireAuthenticatedUser(req, res, db);
         if (!authUser) return true;
         const result = await db.deleteDoublesMatch(id);
@@ -1344,6 +1486,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/challenges' && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const { authUser, body } = auth;
@@ -1376,6 +1519,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/bet') && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const idPart = pathname.slice('/api/challenges/'.length, -'/bet'.length);
       const id = parsePositiveId(idPart);
       if (!id) {
@@ -1425,6 +1569,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
       (pathname.endsWith('/accept') || pathname.endsWith('/decline')) &&
       method === 'POST'
     ) {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const action = pathname.endsWith('/accept') ? 'accept' : 'decline';
       const idPart = pathname.slice('/api/challenges/'.length, -`/${action}`.length);
       const id = parsePositiveId(idPart);
@@ -1498,6 +1643,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname.startsWith('/api/challenges/') && pathname.endsWith('/cancel') && method === 'POST') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const idPart = pathname.slice('/api/challenges/'.length, -'/cancel'.length);
       const id = parsePositiveId(idPart);
       if (!id) {
@@ -1534,6 +1680,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname.startsWith('/api/challenges/') && method === 'DELETE') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const id = parsePositiveId(pathname.slice('/api/challenges/'.length));
       if (!id) {
         sendJson(res, 400, { error: 'ID de desafio inválido.' });
@@ -1573,6 +1720,7 @@ export async function handleApiRequest(req, res, url, db, options = {}) {
     }
 
     if (pathname === '/api/settings' && method === 'PATCH') {
+      if (!(await ensureSeasonMutable(res, db))) return true;
       const auth = await authenticateAndReadJson(req, res, db);
       if (!auth) return true;
       const result = await db.updateSettings(auth.body);

@@ -11,11 +11,13 @@ export function renderDoublesView({
   onOpenTeamModal,
   onEditDoublesMatch,
   onDeleteDoublesMatch,
+  onOpenRetrospective,
 }) {
   const players = state.players || [];
   const teams = state.doublesTeams || [];
   const standings = state.doublesStandings || [];
   const matches = state.doublesMatches || [];
+  const isFrozen = Boolean(state?.season?.isFrozen);
   const playersById = new Map(players.map((p) => [p.id, p]));
 
   const subTab = uiState.doublesSubTab || 'teams';
@@ -186,10 +188,16 @@ export function renderDoublesView({
                       </div>
                       <div class="history-match-right">
                         <span class="history-score-pill is-neutral tabular">${m.score1} × ${m.score2}</span>
-                        <div class="history-row-actions">
-                          <button type="button" class="icon-btn-tiny" data-recent-edit-dmatch="${m.id}" title="Editar">✎</button>
-                          <button type="button" class="icon-btn-tiny is-danger" data-recent-del-dmatch="${m.id}" title="Excluir">✕</button>
-                        </div>
+                        ${
+                          !isFrozen
+                            ? `
+                              <div class="history-row-actions">
+                                <button type="button" class="icon-btn-tiny" data-recent-edit-dmatch="${m.id}" title="Editar">✎</button>
+                                <button type="button" class="icon-btn-tiny is-danger" data-recent-del-dmatch="${m.id}" title="Excluir">✕</button>
+                              </div>
+                            `
+                            : ''
+                        }
                       </div>
                     </div>
                   `;
@@ -333,7 +341,21 @@ export function renderDoublesView({
     `;
   };
 
+  const frozenBannerHtml = isFrozen
+    ? `
+      <div class="season-doubles-strip">
+        <div>
+          <strong>❄️ Modo Duplas Congelado (${escapeHtml(state?.season?.currentEditionLabel || '1ª Edição')})</strong>
+          <span>Novas partidas liberadas em 04/01/2027. Ranking e confrontos da edição continuam abertos!</span>
+        </div>
+        <button type="button" id="doubles-retro-btn" class="btn btn-sm btn-accent">✨ Retrospectiva</button>
+      </div>
+    `
+    : '';
+
   container.innerHTML = `
+    ${frozenBannerHtml}
+
     <section id="period-filter-slot" class="period-filter-bar" hidden></section>
 
     <div class="section-toolbar">
@@ -342,7 +364,11 @@ export function renderDoublesView({
         <p class="card-subtitle">Monte as duplas na hora • Química, confrontos e ranking</p>
       </div>
       <div style="display:flex;gap:8px;">
-        <button type="button" id="doubles-new-match-home-btn" class="btn btn-sm btn-accent">+ Dupla</button>
+        ${
+          !isFrozen
+            ? '<button type="button" id="doubles-new-match-home-btn" class="btn btn-sm btn-accent">+ Dupla</button>'
+            : ''
+        }
       </div>
     </div>
 
@@ -357,6 +383,10 @@ export function renderDoublesView({
 
     ${subTab === 'ranking' ? renderIndividualRankingSection() : renderTeamsSection()}
   `;
+
+  container.querySelector('#doubles-retro-btn')?.addEventListener('click', () => {
+    onOpenRetrospective?.();
+  });
 
   container.querySelector('#doubles-new-match-home-btn')?.addEventListener('click', () => {
     onOpenNewDoublesMatch?.();

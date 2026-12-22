@@ -899,10 +899,12 @@ export function openPlayerHistoryModal({
   playerId,
   state,
   initialOpponentFilter = '',
+  readOnly = Boolean(state?.season?.isFrozen),
   onPlayWithPlayer,
   onChallengePlayer,
   onEditMatch,
   onDeleteMatch,
+  onOpenRetrospective,
   onPhotoUpdated,
   onToast,
   onClose,
@@ -932,18 +934,35 @@ export function openPlayerHistoryModal({
     ? String(initialOpponentFilter)
     : '';
 
-  const avatarTriggerHtml = player.photoUrl
+  const avatarTriggerHtml = readOnly
+    ? `<div class="avatar-edit-trigger">${renderAvatar(player, 'avatar-xl')}</div>`
+    : player.photoUrl
+      ? `
+        <button type="button" id="history-avatar-toggle-btn" class="avatar-edit-trigger" title="Ampliar, trocar ou dimensionar foto">
+          ${renderAvatar(player, 'avatar-xl')}
+          <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+        </button>
+      `
+      : `
+        <label for="history-avatar-file" class="avatar-edit-trigger" title="Adicionar e dimensionar foto">
+          ${renderAvatar(player, 'avatar-xl')}
+          <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+        </label>
+      `;
+
+  const actionButtonsHtml = readOnly
     ? `
-      <button type="button" id="history-avatar-toggle-btn" class="avatar-edit-trigger" title="Ampliar, trocar ou dimensionar foto">
-        ${renderAvatar(player, 'avatar-xl')}
-        <span class="avatar-cam-badge" aria-hidden="true">📷</span>
-      </button>
+      ${
+        onOpenRetrospective
+          ? `<div class="modal-actions-single"><button type="button" id="profile-retro-btn" class="btn btn-accent">✨ Ver Retrospectiva de ${escapeHtml(getFirstName(player.name))}</button></div>`
+          : ''
+      }
     `
     : `
-      <label for="history-avatar-file" class="avatar-edit-trigger" title="Adicionar e dimensionar foto">
-        ${renderAvatar(player, 'avatar-xl')}
-        <span class="avatar-cam-badge" aria-hidden="true">📷</span>
-      </label>
+      <div class="modal-actions">
+        <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
+        <button type="button" id="profile-challenge-btn" class="btn btn-secondary">⚔️ Desafiar</button>
+      </div>
     `;
 
   const { close } = createModalHost(
@@ -952,28 +971,29 @@ export function openPlayerHistoryModal({
     `
       <div class="profile-modal-hero">
         ${avatarTriggerHtml}
-        <input type="file" id="history-avatar-file" accept="image/*" hidden />
+        ${!readOnly ? '<input type="file" id="history-avatar-file" accept="image/*" hidden />' : ''}
         <div class="profile-modal-title">
           <div class="profile-modal-name">${escapeHtml(player.name)}</div>
           <div class="profile-modal-meta">
             ${player.nickname ? `"${escapeHtml(player.nickname)}" • ` : ''}
             ${standing ? `${standing.rank}º lugar • ${standing.championshipPoints} pts` : 'Sem jogos'}
           </div>
-          <div class="history-avatar-hint">${
-            player.photoUrl
-              ? 'Toque na foto para ampliar ou editar'
-              : 'Toque na bolinha para adicionar foto'
-          }</div>
+          ${
+            !readOnly
+              ? `<div class="history-avatar-hint">${
+                  player.photoUrl
+                    ? 'Toque na foto para ampliar ou editar'
+                    : 'Toque na bolinha para adicionar foto'
+                }</div>`
+              : ''
+          }
         </div>
       </div>
 
       <div id="history-filter-banner" class="history-filter-banner" hidden></div>
       <div id="history-kpi-strip" class="kpi-strip"></div>
 
-      <div class="modal-actions">
-        <button type="button" id="profile-new-match-btn" class="btn btn-accent">+ Novo Jogo</button>
-        <button type="button" id="profile-challenge-btn" class="btn btn-secondary">⚔️ Desafiar</button>
-      </div>
+      ${actionButtonsHtml}
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <h3 id="history-section-title" class="card-title">Histórico de Jogos (${playerMatches.length})</h3>
@@ -1119,26 +1139,32 @@ export function openPlayerHistoryModal({
               <span class="history-score-pill ${won ? 'is-win' : 'is-loss'} tabular">
                 ${myScore} × ${oppScore}
               </span>
-              <div class="history-row-actions">
-                <button
-                  type="button"
-                  class="icon-btn-tiny"
-                  data-edit-match="${m.id}"
-                  aria-label="Editar partida"
-                  title="Editar placar"
-                >
-                  ✎
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn-tiny is-danger"
-                  data-delete-match="${m.id}"
-                  aria-label="Excluir partida"
-                  title="Excluir partida"
-                >
-                  ✕
-                </button>
-              </div>
+              ${
+                !readOnly
+                  ? `
+                    <div class="history-row-actions">
+                      <button
+                        type="button"
+                        class="icon-btn-tiny"
+                        data-edit-match="${m.id}"
+                        aria-label="Editar partida"
+                        title="Editar placar"
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-btn-tiny is-danger"
+                        data-delete-match="${m.id}"
+                        aria-label="Excluir partida"
+                        title="Excluir partida"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  `
+                  : ''
+              }
             </div>
           </div>
         `;
@@ -1225,14 +1251,19 @@ export function openPlayerHistoryModal({
     });
   }
 
-  modalRoot.querySelector('#profile-new-match-btn').addEventListener('click', () => {
+  modalRoot.querySelector('#profile-new-match-btn')?.addEventListener('click', () => {
     close();
-    onPlayWithPlayer(playerId, opponentFilter ? Number(opponentFilter) : undefined);
+    onPlayWithPlayer?.(playerId, opponentFilter ? Number(opponentFilter) : undefined);
   });
 
   modalRoot.querySelector('#profile-challenge-btn')?.addEventListener('click', () => {
     close();
     onChallengePlayer?.(playerId);
+  });
+
+  modalRoot.querySelector('#profile-retro-btn')?.addEventListener('click', () => {
+    close();
+    onOpenRetrospective?.(playerId);
   });
 }
 
@@ -1710,12 +1741,22 @@ export function openSettingsModal({
   onClose,
 }) {
   const { settings } = state;
+  const isFrozen = Boolean(state?.season?.isFrozen);
   const storageInfo = getStorageModeCopy(state.storageMode, state.serverDiagnostics, realtimeStatus);
 
   const { close } = createModalHost(
     modalRoot,
     'Regras e Configurações',
     `
+      ${
+        isFrozen
+          ? `
+            <div class="rule-status-banner is-warn">
+              <span>❄️ Temporada congelada! Regras, importação e reset voltam após a reabertura em <strong>04/01/2027</strong>. Você ainda pode exportar o backup JSON.</span>
+            </div>
+          `
+          : ''
+      }
       <div class="storage-info-box">
         <strong>Armazenamento: ${escapeHtml(storageInfo.label)}</strong>
         <span>${escapeHtml(storageInfo.desc)}</span>
@@ -1800,7 +1841,7 @@ export function openSettingsModal({
           <input type="checkbox" id="set-win-by-two" ${settings.winByTwo ? 'checked' : ''} />
         </label>
 
-        <button type="submit" class="btn btn-primary">Salvar Regras</button>
+        <button type="submit" class="btn btn-primary" ${isFrozen ? 'disabled' : ''}>Salvar Regras</button>
       </form>
 
       <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;">
@@ -1809,14 +1850,14 @@ export function openSettingsModal({
         <button type="button" id="export-json-btn" class="btn btn-secondary">
           Exportar JSON
         </button>
-        <button type="button" id="import-json-btn" class="btn btn-secondary">
+        <button type="button" id="import-json-btn" class="btn btn-secondary" ${isFrozen ? 'disabled' : ''}>
           Importar JSON
         </button>
         <input type="file" id="import-json-input" accept="application/json,.json" hidden />
       </div>
 
       <div class="modal-actions-single">
-        <button type="button" id="reset-matches-btn" class="btn btn-danger-outline">
+        <button type="button" id="reset-matches-btn" class="btn btn-danger-outline" ${isFrozen ? 'disabled' : ''}>
           Zerar Partidas do Campeonato
         </button>
         <div id="reset-confirm-box" style="display:none;padding:10px;border-radius:10px;background:var(--loss-soft);border:1px solid #fecaca;">

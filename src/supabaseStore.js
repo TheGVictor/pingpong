@@ -1,12 +1,18 @@
 import crypto from 'node:crypto';
 import {
   AVATAR_COLORS,
+  DEFAULT_REOPEN_AT_ISO,
+  DEFAULT_SEASON_CONFIG,
   DEFAULT_SETTINGS,
+  buildEditionArchiveSnapshot,
   getTeamKey,
   normalizeName,
+  normalizeSeasonConfig,
   sanitizePhotoUrl,
   sanitizeTeamName,
+  shouldAutoRolloverSeason,
   toNameKey,
+  upsertEditionSummary,
   validateChallengeInput,
   validateDoublesMatchInput,
   validateMatchInput,
@@ -237,6 +243,8 @@ export function createSupabaseStore({ url, key }) {
   const userCacheByEmail = new Map();
   let settingsCache = null;
   let playersCache = null;
+  let seasonCache = null;
+  let rolloverPromise = null;
   const configCheck = validateSupabaseConfig({ url: cleanUrl, key: cleanKey });
   const baseHeaders = configCheck.valid
     ? {
@@ -261,15 +269,22 @@ export function createSupabaseStore({ url, key }) {
     const hasCachedUser = Boolean(cachedUserEntry && cachedUserEntry.expiresAt > Date.now());
     const needSecret = !cachedAuthSecretSeed;
     const needUser = Boolean(cleanEmail && !hasCachedUser);
+    const needSeason = !getCachedSeason();
     if (!needSecret && !needUser) return;
 
     const keys = [];
     if (needSecret) keys.push('auth_secret');
     if (needUser) keys.push(`auth_user:${cleanEmail}`);
+    if (needSeason) keys.push('season_config');
     const map = await readSettingsMap(keys);
 
     if (typeof map.auth_secret === 'string' && map.auth_secret.length >= 32) {
       cachedAuthSecretSeed = map.auth_secret;
+    }
+    if (needSeason && map.season_config !== undefined) {
+      setCachedSeason(map.season_config);
+    } else if (needSeason && (needSecret || needUser)) {
+      setCachedSeason(DEFAULT_SEASON_CONFIG);
     }
     if (needUser && map[`auth_user:${cleanEmail}`]) {
       if (userCacheByEmail.size >= 200) userCacheByEmail.clear();
@@ -372,8 +387,16 @@ export function createSupabaseStore({ url, key }) {
   }
 
   async function getRevision() {
-    const rows = await restRequest('/settings?key=eq.state_revision&select=value&limit=1');
-    const rev = Array.isArray(rows) && rows.length > 0 ? formatDbRevision(rows[0]?.value) : null;
+    const map = await readSettingsMap(['state_revision', 'season_config']);
+    const seasonCfg = setCachedSeason(map.season_config);
+    if (shouldAutoRolloverSeason(seasonCfg)) {
+      const rolled = await processSeasonRolloverIfDue();
+      if (rolled?.rolledOver && rolled.revision) {
+        lastRevision = rolled.revision;
+        return rolled.revision;
+      }
+    }
+    const rev = formatDbRevision(map.state_revision);
     if (rev) lastRevision = rev;
     return rev;
   }
@@ -437,6 +460,15 @@ export function createSupabaseStore({ url, key }) {
 
   function getCachedPlayers() {
     return playersCache && playersCache.expiresAt > Date.now() ? playersCache.value : null;
+  }
+
+  function setCachedSeason(val) {
+    seasonCache = { value: normalizeSeasonConfig(val), expiresAt: Date.now() + READ_CACHE_TTL_MS };
+    return seasonCache.value;
+  }
+
+  function getCachedSeason() {
+    return seasonCache && seasonCache.expiresAt > Date.now() ? seasonCache.value : null;
   }
 
   async function getSettings() {
@@ -2181,6 +2213,8 @@ export function createSupabaseStore({ url, key }) {
   async function getSnapshotInputs({ knownRevision } = {}) {
     const settingsKeys = [
       'championship_rules',
+      'season_config',
+      'archived_editions_index',
       'match_attribution',
       'doubles_attribution',
       'challenge_bets',
@@ -2206,6 +2240,16 @@ export function createSupabaseStore({ url, key }) {
         '/challenges?select=id,challenger_id,challenged_id,message,status,match_id,created_at,resolved_at&order=created_at.desc,id.desc',
       ).catch((error) => (isMissingRelationError(error) ? null : Promise.reject(error))),
     ]);
+
+    const rawSeason = setCachedSeason(sMap.season_config);
+    if (shouldAutoRolloverSeason(rawSeason)) {
+      const rolled = await processSeasonRolloverIfDue();
+      if (rolled?.rolledOver) {
+        return getSnapshotInputs({ knownRevision: undefined });
+      }
+    }
+    const season = rawSeason;
+    const editions = Array.isArray(sMap.archived_editions_index) ? sMap.archived_editions_index : [];
 
     const settings = setCachedSettings(normalizeSettingsValue(sMap.championship_rules));
     const matchAttr = normalizeObjectMap(sMap.match_attribution);
@@ -2239,6 +2283,8 @@ export function createSupabaseStore({ url, key }) {
 
     return {
       settings,
+      season,
+      editions,
       players,
       matches,
       doublesMatches,
@@ -2464,6 +2510,257 @@ export function createSupabaseStore({ url, key }) {
     return nextUser;
   }
 
+  async function getSeasonConfig() {
+    const cached = getCachedSeason();
+    if (cached) return cached;
+    const raw = await readSettingsJson('season_config', DEFAULT_SEASON_CONFIG);
+    return setCachedSeason(raw);
+  }
+
+  async function setSeasonConfig(patchOrConfig) {
+    const current = await getSeasonConfig();
+    const next = normalizeSeasonConfig({ ...current, ...patchOrConfig });
+    await writeSettingsJson('season_config', next);
+    setCachedSeason(next);
+    await touchRevision();
+    return next;
+  }
+
+  async function listArchivedEditions() {
+    const list = await readSettingsJson('archived_editions_index', []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  async function getArchivedEditionById(id) {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId <= 0) return null;
+    const data = await readSettingsJson(`archived_edition:${numericId}`, null);
+    return data && typeof data === 'object' ? data : null;
+  }
+
+  async function clearOpenChallenges() {
+    const sMap = await readSettingsMap([
+      'challenge_bets',
+      'challenge_responses',
+      'challenges_attribution',
+      'challenges_store',
+    ]);
+    let deletedIds = [];
+    try {
+      const deletedRows = await restRequest('/challenges?status=eq.open', {
+        method: 'DELETE',
+        prefer: 'return=representation',
+      });
+      deletedIds = Array.isArray(deletedRows) ? deletedRows.map((r) => String(r.id)) : [];
+    } catch (error) {
+      if (!isMissingRelationError(error)) throw error;
+      const store = Array.isArray(sMap.challenges_store) ? sMap.challenges_store : [];
+      deletedIds = store.filter((c) => c.status === 'open').map((c) => String(c.id));
+      const kept = store.filter((c) => c.status !== 'open');
+      await writeSettingsJson('challenges_store', kept);
+    }
+
+    const writeOps = [];
+    if (deletedIds.length > 0) {
+      const idSet = new Set(deletedIds);
+      const prune = (mapObj) => {
+        const clean = { ...normalizeObjectMap(mapObj) };
+        let changed = false;
+        for (const key of idSet) {
+          if (key in clean) {
+            delete clean[key];
+            changed = true;
+          }
+        }
+        return changed ? clean : null;
+      };
+      const nextBets = prune(sMap.challenge_bets);
+      const nextResp = prune(sMap.challenge_responses);
+      const nextAttr = prune(sMap.challenges_attribution);
+      if (nextBets) writeOps.push(writeSettingsJson('challenge_bets', nextBets).catch(() => {}));
+      if (nextResp) writeOps.push(writeSettingsJson('challenge_responses', nextResp).catch(() => {}));
+      if (nextAttr) writeOps.push(writeSettingsJson('challenges_attribution', nextAttr).catch(() => {}));
+    }
+    await Promise.all(writeOps);
+    return deletedIds.length;
+  }
+
+  async function saveEditionArchiveFromInputs(inputs, seasonCfg, endedAt = null) {
+    const edNum = Number(seasonCfg?.currentEdition) || 1;
+    const archive = buildEditionArchiveSnapshot({
+      editionNumber: edNum,
+      label: seasonCfg?.currentEditionLabel || `${edNum}ª Edição`,
+      startedAt: seasonCfg?.startedAt || null,
+      endedAt: endedAt || seasonCfg?.freezeStartedAt || new Date().toISOString(),
+      settings: inputs.settings,
+      players: inputs.players,
+      matches: inputs.matches,
+      doublesMatches: inputs.doublesMatches,
+      challenges: inputs.challenges,
+      teamNames: inputs.teamNames,
+    });
+    const nextIndex = upsertEditionSummary(inputs.editions || [], archive);
+    await Promise.all([
+      writeSettingsJson(`archived_edition:${edNum}`, archive),
+      writeSettingsJson('archived_editions_index', nextIndex),
+    ]);
+    return { archive, nextIndex };
+  }
+
+  async function freezeSeason({
+    label,
+    reopensAt = DEFAULT_REOPEN_AT_ISO,
+    freezeStartedAt = new Date().toISOString(),
+    clearOpen = true,
+    archiveCurrent = true,
+  } = {}) {
+    seasonCache = null;
+    if (clearOpen) {
+      await clearOpenChallenges();
+    }
+    const [currentSeason, snapshotInputs] = await Promise.all([
+      getSeasonConfig(),
+      archiveCurrent ? getSnapshotInputs() : Promise.resolve(null),
+    ]);
+    const nextSeason = normalizeSeasonConfig({
+      ...currentSeason,
+      currentEditionLabel:
+        label || currentSeason.currentEditionLabel || `${currentSeason.currentEdition}ª Edição`,
+      isFrozen: true,
+      freezeStartedAt,
+      reopensAt,
+      rolloverCompletedAt: null,
+    });
+    if (archiveCurrent && snapshotInputs) {
+      await saveEditionArchiveFromInputs(snapshotInputs, nextSeason, freezeStartedAt);
+    }
+    await writeSettingsJson('season_config', nextSeason);
+    setCachedSeason(nextSeason);
+    const nextRev = await touchRevision();
+    return { season: nextSeason, revision: nextRev };
+  }
+
+  async function processSeasonRolloverIfDue(nowMs = Date.now()) {
+    if (rolloverPromise) return rolloverPromise;
+    rolloverPromise = (async () => {
+      const rawSeason = await readSettingsJson('season_config', DEFAULT_SEASON_CONFIG);
+      const current = normalizeSeasonConfig(rawSeason);
+      if (!shouldAutoRolloverSeason(current, nowMs)) {
+        setCachedSeason(current);
+        return { rolledOver: false, season: current };
+      }
+
+      const nowIso = new Date(nowMs).toISOString();
+      const [settings, players, matchRows, doublesRows, challengeRows, sMap] = await Promise.all([
+        getSettings(),
+        listPlayers(),
+        restRequest(
+          '/matches?select=id,player1_id,player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
+        ),
+        restRequest(
+          '/doubles_matches?select=id,team1_player1_id,team1_player2_id,team2_player1_id,team2_player2_id,score1,score2,notes,played_at,created_at&order=played_at.desc,id.desc',
+        ).catch((err) => (isMissingRelationError(err) ? null : Promise.reject(err))),
+        restRequest(
+          '/challenges?select=id,challenger_id,challenged_id,message,status,match_id,created_at,resolved_at&order=created_at.desc,id.desc',
+        ).catch((err) => (isMissingRelationError(err) ? null : Promise.reject(err))),
+        readSettingsMap([
+          'archived_editions_index',
+          'match_attribution',
+          'doubles_attribution',
+          'challenge_bets',
+          'challenge_responses',
+          'challenges_attribution',
+          'doubles_team_names',
+          'doubles_matches_store',
+          'challenges_store',
+        ]),
+      ]);
+
+      const matchAttr = normalizeObjectMap(sMap.match_attribution);
+      const matches = (matchRows || []).map((row) => mapMatchRow(row, matchAttr));
+      const doublesAttr = normalizeObjectMap(sMap.doubles_attribution);
+      const doublesMatches =
+        doublesRows === null
+          ? Array.isArray(sMap.doubles_matches_store)
+            ? sMap.doubles_matches_store
+            : []
+          : (doublesRows || []).map((row) => mapDoublesMatchRow(row, doublesAttr));
+      const betsMap = normalizeObjectMap(sMap.challenge_bets);
+      const respMap = normalizeObjectMap(sMap.challenge_responses);
+      const challengeAttr = normalizeObjectMap(sMap.challenges_attribution);
+      const challenges =
+        challengeRows === null
+          ? (Array.isArray(sMap.challenges_store) ? sMap.challenges_store : []).map((c) =>
+              buildLegacyChallengeItem(c, respMap, betsMap),
+            )
+          : (challengeRows || []).map((row) => ({
+              ...mapChallengeRow(row, challengeAttr, respMap),
+              bets: betsMap[String(row.id)] || {},
+            }));
+      const teamNames = normalizeObjectMap(sMap.doubles_team_names);
+      const existingEditions = Array.isArray(sMap.archived_editions_index)
+        ? sMap.archived_editions_index
+        : [];
+
+      const { archive } = await saveEditionArchiveFromInputs(
+        {
+          settings,
+          players,
+          matches,
+          doublesMatches,
+          challenges,
+          teamNames,
+          editions: existingEditions,
+        },
+        current,
+        current.freezeStartedAt || nowIso,
+      );
+
+      await Promise.all([
+        restRequest('/challenges?id=gt.0', { method: 'DELETE' }).catch(() => {}),
+        restRequest('/matches?id=gt.0', { method: 'DELETE' }),
+        restRequest('/doubles_matches?id=gt.0', { method: 'DELETE' }).catch(() => {}),
+        writeSettingsJson('match_attribution', {}).catch(() => {}),
+        writeSettingsJson('doubles_attribution', {}).catch(() => {}),
+        writeSettingsJson('challenges_attribution', {}).catch(() => {}),
+        writeSettingsJson('challenge_responses', {}).catch(() => {}),
+        writeSettingsJson('challenge_bets', {}).catch(() => {}),
+        writeSettingsJson('doubles_team_names', {}).catch(() => {}),
+        sMap.doubles_matches_store !== undefined
+          ? writeSettingsJson('doubles_matches_store', []).catch(() => {})
+          : null,
+        sMap.challenges_store !== undefined
+          ? writeSettingsJson('challenges_store', []).catch(() => {})
+          : null,
+      ]);
+
+      const nextEd = (Number(current.currentEdition) || 1) + 1;
+      const nextSeason = normalizeSeasonConfig({
+        currentEdition: nextEd,
+        currentEditionLabel: `${nextEd}ª Edição • ${new Date(nowMs).getFullYear()}`,
+        isFrozen: false,
+        freezeStartedAt: null,
+        reopensAt: null,
+        rolloverCompletedAt: nowIso,
+        startedAt: nowIso,
+      });
+      await writeSettingsJson('season_config', nextSeason);
+      settingsCache = null;
+      playersCache = null;
+      setCachedSeason(nextSeason);
+      const nextRev = await touchRevision();
+      return {
+        rolledOver: true,
+        archivedEditionId: archive.id,
+        season: nextSeason,
+        revision: nextRev,
+      };
+    })().finally(() => {
+      rolloverPromise = null;
+    });
+    return rolloverPromise;
+  }
+
   return {
     storageMode: 'supabase',
     getRevision,
@@ -2474,6 +2771,12 @@ export function createSupabaseStore({ url, key }) {
     broadcastStateChange,
     getSettings,
     updateSettings,
+    getSeasonConfig,
+    setSeasonConfig,
+    listArchivedEditions,
+    getArchivedEditionById,
+    freezeSeason,
+    processSeasonRolloverIfDue,
     listPlayers,
     getPlayerById,
     createPlayer,

@@ -521,6 +521,7 @@ export function openDoublesTeamModal({
   modalRoot,
   teamKey,
   state,
+  readOnly = Boolean(state?.season?.isFrozen),
   onPlayMatch,
   onEditMatch,
   onDeleteMatch,
@@ -633,22 +634,28 @@ export function openDoublesTeamModal({
                   <span class="history-score-pill ${m.won ? 'is-win' : 'is-loss'} tabular">
                     ${m.myScore} × ${m.oppScore}
                   </span>
-                  <div class="history-row-actions">
-                    <button
-                      type="button"
-                      class="icon-btn-tiny"
-                      data-edit-dmatch="${m.id}"
-                      aria-label="Editar partida"
-                      title="Editar placar"
-                    >✎</button>
-                    <button
-                      type="button"
-                      class="icon-btn-tiny is-danger"
-                      data-delete-dmatch="${m.id}"
-                      aria-label="Excluir partida"
-                      title="Excluir partida"
-                    >✕</button>
-                  </div>
+                  ${
+                    !readOnly
+                      ? `
+                        <div class="history-row-actions">
+                          <button
+                            type="button"
+                            class="icon-btn-tiny"
+                            data-edit-dmatch="${m.id}"
+                            aria-label="Editar partida"
+                            title="Editar placar"
+                          >✎</button>
+                          <button
+                            type="button"
+                            class="icon-btn-tiny is-danger"
+                            data-delete-dmatch="${m.id}"
+                            aria-label="Excluir partida"
+                            title="Excluir partida"
+                          >✕</button>
+                        </div>
+                      `
+                      : ''
+                  }
                 </div>
               </div>
             `;
@@ -738,11 +745,17 @@ export function openDoublesTeamModal({
         </div>
       </div>
 
-      <div class="modal-actions-single">
-        <button type="button" id="team-new-match-btn" class="btn btn-accent">
-          + Novo Jogo com essa Dupla
-        </button>
-      </div>
+      ${
+        !readOnly
+          ? `
+            <div class="modal-actions-single">
+              <button type="button" id="team-new-match-btn" class="btn btn-accent">
+                + Novo Jogo com essa Dupla
+              </button>
+            </div>
+          `
+          : ''
+      }
 
       <div>
         <h3 class="card-title" style="margin-bottom:4px;">Confrontos contra outras duplas (${rivalries.length})</h3>
@@ -757,7 +770,7 @@ export function openDoublesTeamModal({
     { onClose },
   );
 
-  modalRoot.querySelector('#team-new-match-btn').addEventListener('click', () => {
+  modalRoot.querySelector('#team-new-match-btn')?.addEventListener('click', () => {
     close();
     onPlayMatch?.([team.player1Id, team.player2Id]);
   });

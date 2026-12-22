@@ -258,6 +258,14 @@ export const api = {
           body: JSON.stringify(snapshot),
         }),
 
+  listEditions: () =>
+    useBrowserFallback ? browserStore.listEditions() : requestJson('/api/editions'),
+
+  getEditionById: (id) =>
+    useBrowserFallback
+      ? browserStore.getEditionById(id)
+      : requestJson(`/api/editions/${encodeURIComponent(id)}`),
+
   getAuthMe: () =>
     useBrowserFallback
       ? browserStore.getAuthMe()

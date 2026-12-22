@@ -1,6 +1,7 @@
 import {
   buildChampionshipSnapshot,
   findMatchingPlayerForName,
+  isSeasonFrozenNow,
   normalizeName,
   playerNamesShareIdentity,
   sanitizePhotoUrl,
@@ -75,9 +76,12 @@ export function createBrowserStore() {
   }
 
   async function buildState() {
-    const [settings, players, matches, doublesMatches, challenges, teamNames, photoHistory] =
+    await repo.processSeasonRolloverIfDue();
+    const [settings, season, editions, players, matches, doublesMatches, challenges, teamNames, photoHistory] =
       await Promise.all([
         repo.getSettings(),
+        repo.getSeasonConfig(),
+        repo.listArchivedEditions(),
         repo.listPlayers(),
         repo.listMatches(),
         repo.listDoublesMatches(),
@@ -87,6 +91,8 @@ export function createBrowserStore() {
       ]);
     return buildChampionshipSnapshot({
       settings,
+      season,
+      editions,
       players,
       matches,
       doublesMatches,
@@ -95,6 +101,19 @@ export function createBrowserStore() {
       photoHistory,
       storageMode: 'browser',
     });
+  }
+
+  async function assertSeasonMutable() {
+    await repo.processSeasonRolloverIfDue();
+    const season = await repo.getSeasonConfig();
+    if (isSeasonFrozenNow(season)) {
+      const err = new Error(
+        'Temporada encerrada! O sistema retorna com dados zerados em 04/01/2027.',
+      );
+      err.status = 423;
+      err.code = 'SEASON_FROZEN';
+      throw err;
+    }
   }
 
   function assertOk(result) {
@@ -320,6 +339,21 @@ export function createBrowserStore() {
     };
   }
 
+  async function listEditions() {
+    await repo.processSeasonRolloverIfDue();
+    return { editions: await repo.listArchivedEditions() };
+  }
+
+  async function getEditionById(id) {
+    const edition = await repo.getArchivedEditionById(id);
+    if (!edition) {
+      const err = new Error('Edição arquivada não encontrada.');
+      err.status = 404;
+      throw err;
+    }
+    return { edition };
+  }
+
   async function logout() {
     setSavedEmail('');
     return { ok: true };
@@ -327,15 +361,19 @@ export function createBrowserStore() {
 
   return {
     getState: buildState,
+    listEditions,
+    getEditionById,
     getAuthMe,
     enterAuth,
     updateProfile,
     logout,
     async createPlayer(payload) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.createPlayer(payload));
       return { player: result.player, state: await buildState() };
     },
     async updatePlayer(id, payload) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const result = assertOk(
         await repo.updatePlayer(id, {
@@ -346,14 +384,17 @@ export function createBrowserStore() {
       return { player: result.player, state: await buildState() };
     },
     async deletePlayerPhoto(playerId, photoId) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.deletePlayerPhoto(playerId, photoId));
       return { ...result, state: await buildState() };
     },
     async deletePlayer(id) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.deletePlayer(id));
       return { ...result, state: await buildState() };
     },
     async createMatch(payload) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const result = assertOk(
         await repo.createMatch({
@@ -364,22 +405,27 @@ export function createBrowserStore() {
       return { match: result.match, state: await buildState() };
     },
     async updateMatch(id, payload) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.updateMatch(id, payload));
       return { match: result.match, state: await buildState() };
     },
     async deleteMatch(id) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.deleteMatch(id));
       return { ...result, state: await buildState() };
     },
     async updateSettings(payload) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.updateSettings(payload));
       return { settings: result.settings, state: await buildState() };
     },
     async resetMatches() {
+      await assertSeasonMutable();
       const result = await repo.resetMatches();
       return { ...result, state: await buildState() };
     },
     async createDoublesMatch(payload) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const result = assertOk(
         await repo.createDoublesMatch({
@@ -390,18 +436,22 @@ export function createBrowserStore() {
       return { doublesMatch: result.doublesMatch, state: await buildState() };
     },
     async updateDoublesMatch(id, payload) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.updateDoublesMatch(id, payload));
       return { doublesMatch: result.doublesMatch, state: await buildState() };
     },
     async deleteDoublesMatch(id) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.deleteDoublesMatch(id));
       return { ...result, state: await buildState() };
     },
     async resetDoublesMatches() {
+      await assertSeasonMutable();
       const result = await repo.resetDoublesMatches();
       return { ...result, state: await buildState() };
     },
     async createChallenge(payload) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const result = assertOk(
         await repo.createChallenge({
@@ -412,6 +462,7 @@ export function createBrowserStore() {
       return { challenge: result.challenge, state: await buildState() };
     },
     async acceptChallenge(id) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const existing = await repo.getChallengeById(id);
       if (me.user && existing && Number(me.user.linkedPlayerId) !== Number(existing.challengedId)) {
@@ -423,6 +474,7 @@ export function createBrowserStore() {
       return { challenge: result.challenge, state: await buildState() };
     },
     async declineChallenge(id) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const existing = await repo.getChallengeById(id);
       if (me.user && existing && Number(me.user.linkedPlayerId) !== Number(existing.challengedId)) {
@@ -434,14 +486,17 @@ export function createBrowserStore() {
       return { challenge: result.challenge, state: await buildState() };
     },
     async cancelChallenge(id) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.cancelChallenge(id));
       return { challenge: result.challenge, state: await buildState() };
     },
     async deleteChallenge(id) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.deleteChallenge(id));
       return { ...result, state: await buildState() };
     },
     async betOnChallenge(id, winnerId) {
+      await assertSeasonMutable();
       const me = await getAuthMe();
       const voter = me.user
         ? { key: `user:${me.user.id}`, name: me.user.name }
@@ -450,6 +505,7 @@ export function createBrowserStore() {
       return { challenge: result.challenge, state: await buildState() };
     },
     async importSnapshot(snapshot) {
+      await assertSeasonMutable();
       const result = assertOk(await repo.importSnapshot(snapshot));
       return { ...result, state: await buildState() };
     },
